@@ -57,10 +57,7 @@ L1_GM_SHUTTLE = 3
 FRT = 4
 
 [routing]
-# 1호선 경부 급행이 구로 이남에서 완행선(GB2)을 쓰는 구간 [역, 역] (T-03, V-05, V-10, T-12)
-#  - 구로~금천구청: 가산 정차(급행선 승강장 없음), 금천구청 북측 건넘선으로 GB1 진입 (OSM 확인, 확신도 중)
-#  - 안양~군포: 금정 정차 가정 (안양 남측·군포 북측 건넘선 존재, 금정 승강장 미확인, 확신도 낮음)
-express_gb2_ranges = [["구로", "금천구청"], ["안양", "군포"]]
+# 계통별 사용 선로는 config/track_assignment_rules.csv 가 단일 원천 (시나리오 [[route_rules]]로 덮어쓰기)
 # 구간 계획 운전시분이 이 속도 환산보다 길면 초과분을 출발 지점 대피 대기로 처리 [가정] (T-17)
 #  (예: 화물이 본선 밖 오봉 기지에서 대기한 시간이 의왕~성균관대 3.4km 29분 운행으로 보이는 문제)
 min_section_speed_kmh = 30
@@ -70,7 +67,14 @@ min_section_speed_kmh = 30
 #  근거: 2017 국토부 대피선 설치역(대방·영등포·금천구청·안양·군포·의왕), 화물 장시간(3~10분) 대피 정차역,
 #        OSM 측선 연결(평택·성환·직산·두정), 주요 시종착역. 실제 착발선 수는 배선약도로 교체 필요
 default = 1
+# 역 이름만 쓴 값은 아래 선로에만 적용. 완행선(GB2)은 "역:GB2" 로 명시한 역만 대피·회차선 보유로 간주
+name_overrides_apply_to = ["GB1", "GB3", "GU", "SHL", "HSL"]
 [station_capacity.overrides]
+"영등포:GB2" = 2      # 광명셔틀 회차
+"금천구청:GB2" = 2    # 광명셔틀 분기
+"구로:GB2" = 2        # 경인선 분기
+"병점:GB2" = 2        # 서동탄 분기
+"천안:GB2" = 2        # 시종착
 "서울" = 4
 "서울(지하)" = 1
 "용산" = 3
@@ -95,3 +99,48 @@ default = 1
 "행신" = 3
 "광명" = 3
 "천안아산" = 2
+
+[speed]
+# 중간역 통과시각 보간 가중치 (T-08, T-04) [가정]
+# 구간 유효속도 = min(OSM maxspeed 중앙값 또는 선로 기본값, 계통 상한). 정차역 앞뒤 가감속 가중 accel_decel_penalty_s
+accel_decel_penalty_s = 45
+[speed.track_default_kmh]
+GB1 = 120
+GB2 = 100
+GB3 = 100
+GU = 100
+SHL = 150
+HSL = 300
+[speed.class_cap_kmh]
+KTX_HSL = 300
+KTX_GB1 = 150
+GEN = 150
+FRT = 90
+L1_GB_EXP = 110
+L1_GB_LOC = 110
+L1_GI_EXP = 110
+L1_GI_LOC = 110
+L1_SEOUL_EXP = 110
+L1_GM_SHUTTLE = 110
+
+[junction]
+# 분기점(선로 전환 역·방향) 진로 경합 [가정] (T-19)
+#  선로를 바꾸는 열차는 switch_clear_s, 관련 선로를 그대로 지나는 열차는 pass_clear_s 동안 분기점 점유 (용량 1)
+#  값은 외부 LLM 답변(쇄정 30~60초) 범위 중간값 — 미검증
+enabled = true
+switch_clear_s = 40
+pass_clear_s = 15
+
+[kpi.on_time_min]
+# 종별 정시 기준(분, 최종 도착 지연 < 기준) [가정] (D-04) — 코레일 공식 기준으로 교체 필요
+default = 5
+KTX_HSL = 5
+KTX_GB1 = 5
+GEN = 10
+FRT = 30
+L1_GB_LOC = 5
+L1_GB_EXP = 5
+L1_GI_LOC = 5
+L1_GI_EXP = 5
+L1_SEOUL_EXP = 5
+L1_GM_SHUTTLE = 5

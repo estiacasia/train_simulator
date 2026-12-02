@@ -1,0 +1,18 @@
+# 예시 시나리오: example_peak_delay 와 같은 돌발 지연 + 회복 운전(운전시분 3%·정차 20% 단축) 효과 비교
+name = "example_recovery"
+description = "KTX 15 서울 10분 + K625 영등포 5분 지연, 지연 열차 회복 운전 적용"
+
+[[delays]]
+train = "15"
+"노선군" = "고속열차(KTX)"
+station = "서울"
+minutes = 10
+
+[[delays]]
+train = "K625"
+station = "영등포"
+minutes = 5
+
+[params_override.recovery]
+runtime_pct = 0.03
+dwell_pct = 0.2

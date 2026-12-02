@@ -41,6 +41,7 @@ from ax_data.service_calendar import runs_on
 MASTER_CSV = PROCESSED_DATA_DIR / "병목구간_기준스케줄_마스터_완성본.csv"
 STATIONS_CSV = PROCESSED_DATA_DIR / "track_network" / "stations.csv"
 PARAMS_TOML = PROJECT_ROOT / "config" / "sim_params.toml"
+RULES_CSV = PROJECT_ROOT / "config" / "track_assignment_rules.csv"
 OUT_ROOT = PROCESSED_DATA_DIR / "simulation"
 
 # ------------------------------------------------------------------------------
@@ -58,6 +59,7 @@ CHAINS = {
     "HSL": ["광명", "천안아산"],
 }
 CHAIN_POS = {t: {s: i for i, s in enumerate(c)} for t, c in CHAINS.items()}
+SPLIT_STATIONS = ["서울", "용산", "구로", "금천구청", "광명"]   # 선로 전환 경계 후보 역
 STOP_TYPES = {"정차", "시발/기점출발", "종착"}
 
 
@@ -102,38 +104,141 @@ def classify(g: pd.DataFrame) -> str | None:
     return None   # 경의중앙선·ITX-청춘: 경부 본선 밖 (T-14)
 
 
-class Router:
-    def __init__(self, km: dict[str, float], params: dict):
-        self.km = km
-        self.gb2_ranges = [(min(km[a], km[b]), max(km[a], km[b])) for a, b in params["routing"]["express_gb2_ranges"]]
-        self.kguro = km["구로"]
-        self.v_min = float(params["routing"].get("min_section_speed_kmh", 30))
+class SpeedProfile:
+    """선로코드 × 인접역 구간별 유효 최고속도 (OSM maxspeed 평균, 종별 상한 적용) — 중간역 보간 가중치 (T-08, T-04)."""
 
-    def track_for(self, cls: str, a: str, b: str) -> str | None:
-        ka, kb = self.km[a], self.km[b]
-        lo, hi = min(ka, kb), max(ka, kb)
-        if hi <= 0 and a != "서울(지하)" and b != "서울(지하)":
-            return "GU"                                   # 행신~서울 (경의선)
-        if cls in ("KTX_HSL",):
-            if {a, b} <= {"광명", "천안아산"}:
-                return "HSL"
-            if {a, b} <= {"금천구청", "시흥연결선(분기점)", "광명"}:
-                return "SHL"
-            return "GB1"
-        if cls in ("KTX_GB1", "GEN", "FRT", "L1_SEOUL_EXP"):
-            return "GB1"
-        if cls == "L1_GM_SHUTTLE" and {a, b} <= {"금천구청", "시흥연결선(분기점)", "광명"}:
-            return "SHL"                                  # [가정] 광명셔틀이 KTX 시흥연결선 공유 (T-20)
-        if cls in ("L1_GB_LOC", "L1_GI_LOC", "L1_GM_SHUTTLE"):
-            return "GB2"
-        if cls == "L1_GI_EXP":
-            return "GB3"
-        if cls == "L1_GB_EXP":
-            if hi <= self.kguro + 1e-6:
-                return "GB2"
-            if any(r0 - 1e-6 <= lo and hi <= r1 + 1e-6 for r0, r1 in self.gb2_ranges):
-                return "GB2"
-            return "GB1"
+    def __init__(self, km: dict, params: dict):
+        sp = params.get("speed", {})
+        self.default = {k: float(v) for k, v in sp.get("track_default_kmh", {}).items()}
+        self.cap = {k: float(v) for k, v in sp.get("class_cap_kmh", {}).items()}
+        self.penalty = float(sp.get("accel_decel_penalty_s", 45))
+        self.km = km
+        self.seg_speed = self._from_osm()
+
+    def _from_osm(self) -> dict:
+        gj_path = PROCESSED_DATA_DIR / "track_network" / "railway_tracks.geojson"
+        if not gj_path.exists():
+            return {}
+        st = pd.read_csv(STATIONS_CSV).set_index("역")
+        gj = json.loads(gj_path.read_text(encoding="utf-8"))
+        acc: dict = {}
+        segs = {t: list(zip(c, c[1:])) for t, c in CHAINS.items()}
+        def ll(n):
+            n2 = "서울" if n == "서울(지하)" else n
+            return (st.loc[n2, "lat"], st.loc[n2, "lon"]) if n2 in st.index else None
+        for f in gj["features"]:
+            pr = f["properties"]
+            t, ms = pr.get("track_code"), pr.get("maxspeed")
+            if t not in segs or not ms or not str(ms).isdigit() or pr.get("service"):
+                continue
+            cs = f["geometry"]["coordinates"]
+            lo, la = cs[len(cs) // 2]
+            best = (1e9, None)
+            for a, b in segs[t]:
+                pa, pb = ll(a), ll(b)
+                if pa is None or pb is None:
+                    continue
+                # 구간 직선까지 근사 거리 (도 단위, 위경도 스케일 보정)
+                ax, ay, bx, by = pa[1] * 0.8, pa[0], pb[1] * 0.8, pb[0]
+                px, py = lo * 0.8, la
+                dx, dy = bx - ax, by - ay
+                L = dx * dx + dy * dy
+                u = 0 if L == 0 else max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / L))
+                d = math.hypot(px - ax - u * dx, py - ay - u * dy)
+                if d < best[0]:
+                    best = (d, (t, a, b))
+            if best[1] and best[0] < 0.01:
+                acc.setdefault(best[1], []).append(float(ms))
+        return {k: float(np.median(v)) for k, v in acc.items()}
+
+    def speed(self, track, cls, a, b) -> float:
+        v = self.seg_speed.get((track, a, b)) or self.seg_speed.get((track, b, a)) or self.default.get(track, 100.0)
+        return min(v, self.cap.get(cls, v))
+
+    def pure_runtime(self, track, cls, names, stop_start, stop_end) -> float:
+        tot = 0.0
+        for a, b in zip(names, names[1:]):
+            tot += max(abs(self.km[b] - self.km[a]), 0.05) / self.speed(track, cls, a, b) * 3600
+        return tot + (self.penalty if stop_start else 0) + (self.penalty if stop_end else 0)
+
+    def time_shares(self, track, cls, names, stop_start, stop_end) -> list[float]:
+        """체인 역 목록 names 에 대한 누적 시간 비율 [0, ..., 1]."""
+        w = []
+        for i, (a, b) in enumerate(zip(names, names[1:])):
+            L = max(abs(self.km[b] - self.km[a]), 0.05)
+            x = L / self.speed(track, cls, a, b) * 3600
+            if i == 0 and stop_start:
+                x += self.penalty
+            if i == len(names) - 2 and stop_end:
+                x += self.penalty
+            w.append(x)
+        tot = sum(w) or 1.0
+        out, c = [0.0], 0.0
+        for x in w:
+            c += x
+            out.append(c / tot)
+        return out
+
+
+class Router:
+    """계통 × 구간 → 선로코드. 규칙 원천 = config/track_assignment_rules.csv (+ 시나리오 [[route_rules]]).
+    구간(a→b)을 포함하는 규칙 중 시나리오 규칙 > 열차번호 지정 규칙 > 가장 좁은 구간 순으로 선택 (T-03, T-13)."""
+
+    def __init__(self, km: dict[str, float], params: dict, rules_csv: Path = RULES_CSV):
+        self.km = km
+        self.v_min = float(params["routing"].get("min_section_speed_kmh", 30))
+        self.speed = SpeedProfile(km, params)
+        self._cap = params.get("station_capacity", {})
+        self.rules: list[dict] = []
+        df = pd.read_csv(rules_csv, dtype=str).fillna("")
+        for r in df.itertuples(index=False):
+            self._add(r.계통코드, r.구간_시작, r.구간_끝, r.선로코드, r.열차번호, source="csv")
+        self.unmatched: dict = {}
+
+    def _add(self, cls, a, b, track, trains="", source="csv"):
+        for s in (a, b):
+            if s not in self.km:
+                raise ValueError(f"선로 배정 규칙의 역 '{s}'가 거리표(stations.csv)에 없습니다 ({cls} {a}~{b})")
+        if track not in CHAINS:
+            raise ValueError(f"선로 배정 규칙의 선로코드 '{track}'가 올바르지 않습니다 ({cls} {a}~{b})")
+        lo, hi = sorted((self.km[a], self.km[b]))
+        nos = {x.strip() for x in str(trains).replace(";", ",").split(",") if x.strip()}
+        self.rules.append({"cls": cls, "lo": lo, "hi": hi, "track": track, "trains": nos, "source": source,
+                           "label": f"{cls} {a}~{b} {track}"})
+
+    def add_rules(self, rules: list[dict]) -> None:
+        """시나리오 [[route_rules]]: {계통코드|cls, from, to, track, trains?} — CSV 규칙보다 우선."""
+        for r in rules:
+            self._add(r.get("계통코드", r.get("cls")), r["from"], r["to"], r["track"],
+                      ",".join(map(str, r.get("trains", []))), source="scenario")
+
+    def capacity(self, name: str, track: str) -> int:
+        ov = self._cap.get("overrides", {})
+        return int(ov.get(f"{name}:{track}", ov.get(name, self._cap.get("default", 1))))
+
+    def _match(self, cls, a, b, train_nos) -> str | None:
+        lo, hi = sorted((self.km[a], self.km[b]))
+        cands = [r for r in self.rules
+                 if r["cls"] == cls and r["lo"] - 1e-6 <= lo and hi <= r["hi"] + 1e-6
+                 and (not r["trains"] or r["trains"] & train_nos)]
+        if not cands:
+            return None
+        return min(cands, key=lambda r: (r["source"] != "scenario", not r["trains"], r["hi"] - r["lo"]))["track"]
+
+    def track_for(self, cls: str, a: str, b: str, train_nos: set[str] | None = None) -> str | None:
+        tr = self._match(cls, a, b, train_nos or set())
+        if tr is None:
+            self.unmatched[(cls, a, b)] = self.unmatched.get((cls, a, b), 0) + 1
+        return tr
+
+    def split_point(self, cls: str, a: str, b: str, train_nos: set[str]) -> str | None:
+        """a→b 를 한 규칙으로 덮을 수 없을 때 두 규칙으로 나눌 경계역 (예: 행신→용산 = 행신→서울(GU) + 서울→용산(GB1))."""
+        if self._match(cls, a, b, train_nos):
+            return None
+        lo, hi = sorted((self.km[a], self.km[b]))
+        for x in SPLIT_STATIONS:
+            if lo < self.km[x] < hi and self._match(cls, a, x, train_nos) and self._match(cls, x, b, train_nos):
+                return x
         return None
 
 
@@ -215,10 +320,21 @@ def build_trains(master_day: pd.DataFrame, km: dict, router: Router, params: dic
         on_chain = [p for p in pts if any(p.name in pos for pos in CHAIN_POS.values())]
         if len(on_chain) < 2:
             skipped.append((tid, "병목 축 본선 역 1개 이하")); continue
+        # 한 규칙으로 덮이지 않는 인접 지점 사이에 경계역(통과, 거리 비례 시각)을 삽입 (예: 서울 무정차 행신발 KTX)
+        tnos = {str(g["열차번호"].iloc[0])}
+        i = 0
+        while i < len(on_chain) - 1:
+            p0, q0 = on_chain[i], on_chain[i + 1]
+            x = router.split_point(cls, p0.name, q0.name, tnos)
+            if x:
+                fr = abs(km[x] - km[p0.name]) / (abs(km[q0.name] - km[p0.name]) or 1.0)
+                tx = p0.plan_dep + (q0.plan_arr - p0.plan_dep) * fr
+                on_chain.insert(i + 1, Node(x, tx, tx, False, True))
+            i += 1
         nodes, sections, ok = [on_chain[0]], [], True
         for q in on_chain[1:]:
             p = nodes[-1]                          # 직전에 경로에 들어간 지점 기준
-            track = router.track_for(cls, p.name, q.name)
+            track = router.track_for(cls, p.name, q.name, tnos)
             pos = CHAIN_POS.get(track, {})
             if not sections and p.name not in pos and q.name in pos:
                 nodes = [q]                        # 시작 지점이 이 선로 체인 밖(예: 광명셔틀 광명) → 다음 지점부터
@@ -236,9 +352,10 @@ def build_trains(master_day: pd.DataFrame, km: dict, router: Router, params: dic
                 p.stop, p.refuge = True, True
             t0, t1 = p.plan_dep, q.plan_arr
             prev = nodes[-1]
-            for nm in names[1:-1]:
-                frac = abs(km[nm] - km[p.name]) / span
-                t = t0 + (t1 - t0) * frac               # [가정] 거리 비례 통과시각 (T-08)
+            # [가정] 중간역 통과시각 = 구간별 (거리 ÷ 유효속도) + 정차역 가감속 가중치를 계획 운행시간에 맞춰 배분 (T-08)
+            cum = router.speed.time_shares(track, cls, names, p.stop, q.stop)
+            for nm, frac in zip(names[1:-1], cum[1:-1]):
+                t = t0 + (t1 - t0) * frac
                 n = Node(nm, t, t, False, True)
                 sections.append(Section(track, prev.name, nm, max(t - prev.plan_dep, 5.0)))
                 nodes.append(n); prev = n
@@ -283,6 +400,17 @@ class Block:
         self.last_entry = -1e18
 
 
+def station_capacity(params: dict, name: str, track: str) -> int:
+    """(역, 선로코드) 정차선 수: "역:선로" 지정 > "역" 지정(name_overrides_apply_to 선로에만) > default (T-15)."""
+    cap = params.get("station_capacity", {})
+    ov = cap.get("overrides", {})
+    if f"{name}:{track}" in ov:
+        return int(ov[f"{name}:{track}"])
+    if name in ov and track in cap.get("name_overrides_apply_to", list(CHAINS)):
+        return int(ov[name])
+    return int(cap.get("default", 1))
+
+
 class Infra:
     def __init__(self, env, km: dict, params: dict):
         self.env, self.km, self.p = env, km, params
@@ -290,6 +418,38 @@ class Infra:
         self.stations: dict[tuple, simpy.PriorityResource] = {}
         # 순서 유지: (역, 선로, 방향) → {train: (계획출발, 우선순위, 출발 이벤트)}
         self.waiting: dict[tuple, dict] = {}
+        # 분기점: (역, 방향) → (관련 선로 집합, PriorityResource) — set_junctions 로 설정 (T-19)
+        self.junctions: dict[tuple, tuple[set, simpy.PriorityResource]] = {}
+        self.dep_events: dict[tuple, simpy.Event] = {}
+
+    def dep_event(self, train_no: str, station: str):
+        """열차(원본 번호)가 역을 출발할 때 발생하는 이벤트 — 시나리오 대피 지정용."""
+        key = (train_no, station)
+        if key not in self.dep_events:
+            self.dep_events[key] = self.env.event()
+        return self.dep_events[key]
+
+    def set_junctions(self, trains) -> None:
+        tracks: dict[tuple, set] = {}
+        for tr in trains:
+            for i in range(1, len(tr.sections)):
+                a, b = tr.sections[i - 1].track, tr.sections[i].track
+                if a != b:
+                    tracks.setdefault((tr.nodes[i].name, tr.direction), set()).update({a, b})
+        self.junctions = {k: (v, simpy.PriorityResource(self.env, capacity=1)) for k, v in tracks.items()}
+
+    def junction_hold(self, node, direction, track_in, track_out) -> tuple | None:
+        """출발 시 분기점 점유: 선로 전환이면 switch_clear_s, 관련 선로 통과면 pass_clear_s. 해당 없으면 None."""
+        j = self.junctions.get((node, direction))
+        jp = self.p.get("junction", {})
+        if j is None or not jp.get("enabled", True):
+            return None
+        tracks, res = j
+        if track_in is not None and track_in != track_out:
+            return res, float(jp.get("switch_clear_s", 40))
+        if track_out in tracks:
+            return res, float(jp.get("pass_clear_s", 15))
+        return None
 
     def register(self, key, tid, plan_dep, prio):
         ev = self.env.event()
@@ -319,8 +479,7 @@ class Infra:
     def station(self, name, track, direction) -> simpy.PriorityResource:
         key = (name, track, direction)
         if key not in self.stations:
-            cap = self.p.get("station_capacity", {})
-            n = int(cap.get("overrides", {}).get(name, cap.get("default", 1)))
+            n = station_capacity(self.p, name, track)
             self.stations[key] = simpy.PriorityResource(self.env, capacity=n)
         return self.stations[key]
 
@@ -333,7 +492,8 @@ def _release_later(env, res, req, delay):
     res.release(req)
 
 
-def train_process(env, tr: Train, infra: Infra, params: dict, extra: dict, rec: list):
+def train_process(env, tr: Train, infra: Infra, params: dict, extra: dict, rec: list, ovt: dict | None = None):
+    ovt = ovt or {}
     clear = params["general"]["clearance_s"]
     rcv = params["recovery"]
     hold_res = hold_req = None
@@ -358,7 +518,11 @@ def train_process(env, tr: Train, infra: Infra, params: dict, extra: dict, rec: 
         node = tr.nodes[i]
         late = arr_t - node.plan_arr
         hold = extra.get(node.name, 0.0)
-        if node.stop:
+        o = ovt.get(node.name, {})
+        if node.stop and o.get("depart_early"):
+            # 시나리오 선발 지정: 계획 대피 정차를 생략하고 최소 정차 후 출발 (계획 출발시각 제약 해제)
+            ready = arr_t + min(rcv["min_dwell_s"], node.plan_dep - node.plan_arr) + hold
+        elif node.stop:
             dwell = node.plan_dep - node.plan_arr
             if late > 0 and rcv["dwell_pct"] > 0:
                 dwell = max(rcv["min_dwell_s"], dwell * (1 - rcv["dwell_pct"]))
@@ -367,6 +531,13 @@ def train_process(env, tr: Train, infra: Infra, params: dict, extra: dict, rec: 
             ready = arr_t + hold
         if ready > env.now:
             yield env.timeout(ready - env.now)
+        if o.get("wait_for"):
+            # 시나리오 대피 지정: 지정 열차들이 이 역을 먼저 출발할 때까지 대기 (최대 max_wait_min)
+            deadline = env.now + float(o.get("max_wait_min", 15)) * 60
+            for no in o["wait_for"]:
+                ev_dep = infra.dep_event(str(no), node.name)
+                if not ev_dep.triggered and env.now < deadline:
+                    yield simpy.AnyOf(env, [ev_dep, env.timeout(deadline - env.now)])
         order_mode = params["dispatch"].get("keep_order", "same_priority")
         if order_mode in ("same_priority", "higher_or_same"):
             while True:
@@ -388,9 +559,19 @@ def train_process(env, tr: Train, infra: Infra, params: dict, extra: dict, rec: 
                 yield env.timeout(wait)
             blk.last_entry = env.now
             if j == 0:
+                jh = infra.junction_hold(node.name, tr.direction, tr.sections[i - 1].track if i > 0 else None, sec.track)
+                if jh is not None:
+                    jres, jclear = jh
+                    jreq = jres.request(priority=tr.priority)
+                    yield jreq
+                    env.process(_release_later(env, jres, jreq, jclear))
                 events[-1]["sim_dep"] = env.now
                 events[-1]["track_out"] = sec.track
                 infra.depart(cur_key, tr.tid)
+                for no in tr.members | {tr.train_no}:
+                    ev_dep = infra.dep_event(no, node.name)
+                    if not ev_dep.triggered:
+                        ev_dep.succeed()
             release(hold_res, hold_req)
             hold_res, hold_req = blk.res, breq
             yield env.timeout(runtime / len(blocks))
@@ -430,36 +611,98 @@ def load_master_day(date: str) -> pd.DataFrame:
 
 
 def load_scenario(path: Path | None) -> dict:
+    """시나리오 TOML 스키마 (모두 선택)
+      name, description
+      [[delays]]          train, ["노선군"], station, minutes              — 출발 지연 주입
+      [[schedule_shifts]] train | 계통 | "노선군", minutes(±), [from_hour, to_hour]  — 계획 시각 이동 (다이아 미세 조정)
+      [[overtakes]]       station, train, wait_for=[...], [max_wait_min]  — 지정 열차 먼저 보내기(대피)
+                          station, train, depart_early=true             — 계획 대피 생략(선발)
+      [[route_rules]]     계통코드, from, to, track, [trains]              — 선로 배정 우선 규칙
+      [params_override]   sim_params.toml 과 같은 구조의 부분 덮어쓰기
+    """
     if path is None:
         return {"name": "baseline", "delays": []}
     with open(path, "rb") as f:
         sc = tomllib.load(f)
     sc.setdefault("name", Path(path).stem)
-    sc.setdefault("delays", [])
+    for k in ("delays", "schedule_shifts", "overtakes", "route_rules"):
+        sc.setdefault(k, [])
     return sc
+
+
+def deep_merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def _match_trains(trains: list[Train], spec: dict) -> list[Train]:
+    want = str(spec["train"]) if "train" in spec else None
+    hit = []
+    for tr in trains:
+        if want is not None and not (want == tr.train_no or want in tr.members):
+            continue
+        if "계통" in spec and tr.cls != spec["계통"]:
+            continue
+        if "노선군" in spec and tr.group != spec["노선군"]:
+            continue
+        h = tr.nodes[0].plan_arr / 3600
+        if "from_hour" in spec and h < float(spec["from_hour"]):
+            continue
+        if "to_hour" in spec and h >= float(spec["to_hour"]):
+            continue
+        hit.append(tr)
+    return hit
+
+
+def apply_schedule_shifts(trains: list[Train], shifts: list[dict]) -> None:
+    for s in shifts:
+        hit = _match_trains(trains, s)
+        dt = float(s["minutes"]) * 60
+        for tr in hit:
+            for n in tr.nodes:
+                n.plan_arr += dt
+                n.plan_dep += dt
+        print(f"  [시나리오] 시간표 이동 {s.get('train', s.get('계통', s.get('노선군')))} {s['minutes']:+}분 → {len(hit)}편")
 
 
 def run(date: str, scenario: dict, params: dict) -> tuple[pd.DataFrame, pd.DataFrame, list[Train]]:
     km = load_station_km()
     router = Router(km, params)
+    if scenario.get("route_rules"):
+        router.add_rules(scenario["route_rules"])
+        print(f"  [시나리오] 선로 배정 규칙 {len(scenario['route_rules'])}개 우선 적용")
     trains, skipped = build_trains(load_master_day(date), km, router, params)
+    if router.unmatched:
+        print(f"  [경고] 배정 규칙 없는 구간 {sum(router.unmatched.values())}건: "
+              + ", ".join(f"{c} {x}→{y}" for (c, x, y) in list(router.unmatched)[:6]))
+    apply_schedule_shifts(trains, scenario.get("schedule_shifts", []))
 
     # 지연 주입: (열차번호[, 노선군], 역) → 추가 정차(초)
     extra = {tr.tid: {} for tr in trains}
-    for d in scenario["delays"]:
-        want = str(d["train"])
-        hit = [tr for tr in trains
-               if (want == tr.train_no or want in tr.members) and d.get("노선군", tr.group) == tr.group]
+    for d in scenario.get("delays", []):
+        hit = _match_trains(trains, d)
         if not hit:
-            print(f"  [시나리오] 열차 {d['train']} 없음 — 무시")
+            print(f"  [시나리오] 열차 {d.get('train')} 없음 — 무시")
         for tr in hit:
             extra[tr.tid][d["station"]] = extra[tr.tid].get(d["station"], 0.0) + float(d["minutes"]) * 60
+    # 대피·선발 지정
+    ovt = {tr.tid: {} for tr in trains}
+    for o in scenario.get("overtakes", []):
+        hit = _match_trains(trains, o)
+        if not hit:
+            print(f"  [시나리오] 대피·선발 지정 열차 {o.get('train')} 없음 — 무시")
+        for tr in hit:
+            ovt[tr.tid][o["station"]] = {k: o[k] for k in ("wait_for", "max_wait_min", "depart_early") if k in o}
 
     env = simpy.Environment()
     infra = Infra(env, km, params)
+    infra.set_junctions(trains)
+    print(f"  분기점 {len(infra.junctions)}곳: " + ", ".join(f"{n}({d[0]}:{'/'.join(sorted(v[0]))})" for (n, d), v in list(infra.junctions.items())[:10]))
     rec: list = []
     for tr in sorted(trains, key=lambda t: t.nodes[0].plan_arr):
-        env.process(train_process(env, tr, infra, params, extra[tr.tid], rec))
+        env.process(train_process(env, tr, infra, params, extra[tr.tid], rec, ovt[tr.tid]))
     env.run()
 
     ev = pd.DataFrame(rec)
@@ -473,16 +716,53 @@ def run(date: str, scenario: dict, params: dict) -> tuple[pd.DataFrame, pd.DataF
     return ev, skipped, trains
 
 
-def kpi(ev: pd.DataFrame, on_time_min: float = 3.0) -> dict:
+# ------------------------------------------------------------------------------
+# KPI
+# ------------------------------------------------------------------------------
+def headway_table(ev: pd.DataFrame, params: dict) -> pd.DataFrame:
+    """역 × 진출 선로 × 방향별 실제 출발(블록 진입) 간격과 최소 시격 대비 여유 (시격 여유도 KPI)."""
+    d = ev.dropna(subset=["track_out"])
+    rows = []
+    for (st, trk, dr), x in d.groupby(["역", "track_out", "방향"]):
+        gaps = np.diff(np.sort(x["sim_dep_s"].to_numpy()))
+        if len(gaps) == 0:
+            continue
+        hw = params["track"][trk]["min_headway_s"]
+        p10 = float(np.percentile(gaps, 10))
+        rows.append({"역": st, "선로": trk, "방향": dr, "열차": len(x), "최소간격_s": round(float(gaps.min()), 1),
+                     "하위10%_s": round(p10, 1), "중앙값_s": round(float(np.median(gaps)), 1),
+                     "최소시격_s": hw, "하위10%_여유_s": round(p10 - hw, 1),
+                     "여유1분미만_비율": round(float((gaps < hw + 60).mean()), 3)})
+    return pd.DataFrame(rows)
+
+
+def delay_by_station_hour(ev: pd.DataFrame) -> pd.DataFrame:
+    """열차가 각 역에 도착할 때 새로 늘어난 지연(분)을 역 × 계획 시각(시) 단위로 합산."""
+    e = ev.sort_values(["train", "plan_arr_s"]).copy()
+    e["증가_min"] = e.groupby("train")["arr_delay_min"].diff().clip(lower=0).fillna(0)
+    e["시"] = (e["plan_arr_s"] // 3600 % 24).astype(int)
+    return e.groupby(["역", "시"])["증가_min"].sum().round(2).reset_index().query("증가_min > 0")
+
+
+def kpi(ev: pd.DataFrame, params: dict) -> dict:
     last = ev.sort_values("sim_arr_s").groupby("train").tail(1)
     stop = ev[ev["정차"]]
+    thr = params.get("kpi", {}).get("on_time_min", {})
+    default_thr = float(thr.get("default", 5))
+    lim = last["계통"].map(lambda c: float(thr.get(c, default_thr)))
+    on_time = last["arr_delay_min"] < lim
+    hw = headway_table(ev, params)
     return {
         "trains": int(ev["train"].nunique()),
         "sum_final_delay_min": round(float(last["arr_delay_min"].clip(lower=0).sum()), 1),
         "sum_stop_arrival_delay_min": round(float(stop["arr_delay_min"].clip(lower=0).sum()), 1),
         "delayed_trains_final_ge_1min": int((last["arr_delay_min"] >= 1).sum()),
-        "on_time_rate_final_pct": round(float((last["arr_delay_min"] < on_time_min).mean() * 100), 2),
+        "on_time_rate_final_pct": round(float(on_time.mean() * 100), 2),
+        "on_time_rate_by_class_pct": {c: round(float(v.mean() * 100), 1) for c, v in on_time.groupby(last["계통"])},
         "max_delay_min": round(float(ev["arr_delay_min"].max()), 2),
+        "headway_p10_margin_s_by_track": {trk: round(float(x["하위10%_여유_s"].median()), 1) for trk, x in hw.groupby("선로")},
+        "headway_tight_share_by_track": {trk: round(float((x["여유1분미만_비율"] * x["열차"]).sum() / x["열차"].sum()), 3)
+                                         for trk, x in hw.groupby("선로")},
     }
 
 
@@ -501,8 +781,28 @@ def save(ev, skipped, out: Path, k: dict, params: dict, scenario: dict):
     ev.drop(columns=[c for c in ev.columns if c.endswith("_s")]).to_csv(out / "train_events.csv", index=False, encoding="utf-8-sig")
     summarize(ev).to_csv(out / "train_summary.csv", index=False, encoding="utf-8-sig")
     skipped.to_csv(out / "skipped_trains.csv", index=False, encoding="utf-8-sig")
+    headway_table(ev, params).to_csv(out / "kpi_headway.csv", index=False, encoding="utf-8-sig")
+    delay_by_station_hour(ev).to_csv(out / "kpi_delay_by_station_hour.csv", index=False, encoding="utf-8-sig")
     (out / "kpi.json").write_text(json.dumps({"kpi": k, "scenario": scenario, "params": params}, ensure_ascii=False,
                                              indent=1, default=str), encoding="utf-8")
+
+
+def compare(ev: pd.DataFrame, k: dict, base_dir: Path, out: Path) -> None:
+    b = pd.read_parquet(base_dir / "train_events.parquet")
+    kb = json.loads((base_dir / "kpi.json").read_text(encoding="utf-8"))["kpi"]
+    cmp_ = summarize(ev).merge(summarize(b)[["train", "최종지연_min"]], on="train", suffixes=("", "_baseline"))
+    cmp_["추가지연_min"] = (cmp_["최종지연_min"] - cmp_["최종지연_min_baseline"]).round(2)
+    cmp_ = cmp_[cmp_["추가지연_min"].abs() > 0.01].sort_values("추가지연_min", ascending=False)
+    cmp_.to_csv(out / "compare_vs_baseline.csv", index=False, encoding="utf-8-sig")
+    sb = delay_by_station_hour(b).groupby("역")["증가_min"].sum()
+    ss = delay_by_station_hour(ev).groupby("역")["증가_min"].sum()
+    st = pd.concat({"baseline": sb, "scenario": ss}, axis=1).fillna(0)
+    st["차이"] = (st["scenario"] - st["baseline"]).round(2)
+    st.sort_values("차이").to_csv(out / "compare_by_station.csv", encoding="utf-8-sig")
+    print(f"  Baseline 대비: 영향 열차 {len(cmp_)}편 (악화 {int((cmp_['추가지연_min'] > 0).sum())} / 개선 {int((cmp_['추가지연_min'] < 0).sum())}), "
+          f"최종지연 합 {k['sum_final_delay_min'] - kb['sum_final_delay_min']:+.1f}분, "
+          f"정시율 {k['on_time_rate_final_pct'] - kb['on_time_rate_final_pct']:+.2f}%p")
+    print(cmp_.head(12).to_string(index=False))
 
 
 def main():
@@ -513,24 +813,18 @@ def main():
     a = ap.parse_args()
     params = load_params(a.params)
     sc = load_scenario(a.scenario)
+    if sc.get("params_override"):
+        params = deep_merge(params, sc["params_override"])
+        print(f"  [시나리오] 파라미터 덮어쓰기: {list(sc['params_override'])}")
     print(f"[시뮬레이션] {a.date} / 시나리오 {sc['name']}")
     ev, skipped, _ = run(a.date, sc, params)
-    k = kpi(ev)
+    k = kpi(ev, params)
     out = OUT_ROOT / f"{a.date.replace('-', '')}_{sc['name']}"
     save(ev, skipped, out, k, params, sc)
     print("  KPI:", json.dumps(k, ensure_ascii=False))
-
     base_dir = OUT_ROOT / f"{a.date.replace('-', '')}_baseline"
     if sc["name"] != "baseline" and (base_dir / "train_events.parquet").exists():
-        b = pd.read_parquet(base_dir / "train_events.parquet")
-        cmp_ = summarize(ev).merge(summarize(b)[["train", "최종지연_min"]], on="train", suffixes=("", "_baseline"))
-        cmp_["추가지연_min"] = (cmp_["최종지연_min"] - cmp_["최종지연_min_baseline"]).round(2)
-        cmp_ = cmp_[cmp_["추가지연_min"].abs() > 0.01].sort_values("추가지연_min", ascending=False)
-        cmp_.to_csv(out / "compare_vs_baseline.csv", index=False, encoding="utf-8-sig")
-        kb = json.loads((base_dir / "kpi.json").read_text(encoding="utf-8"))["kpi"]
-        print(f"  Baseline 대비: 영향 열차 {len(cmp_)}편, 최종지연 합 {k['sum_final_delay_min'] - kb['sum_final_delay_min']:+.1f}분, "
-              f"정시율 {k['on_time_rate_final_pct'] - kb['on_time_rate_final_pct']:+.2f}%p")
-        print(cmp_.head(15).to_string(index=False))
+        compare(ev, k, base_dir, out)
     print(f"  → {out}")
 
 

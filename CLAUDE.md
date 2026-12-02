@@ -27,9 +27,9 @@
 ```text
 ax-data/
 ├── config/
-│   ├── track_assignment_rules.csv     # 계통 × 구간 → 사용 선로코드 규칙표 (근거·확신도·관련 가정ID, 수기 관리)
-│   ├── sim_params.toml                # 시뮬레이터 파라미터 (블록·시격·역 용량·우선순위·회복운전·급행 GB2 구간)
-│   └── scenarios/                     # What-If 시나리오 TOML (지연 주입 등)
+│   ├── track_assignment_rules.csv     # 계통코드 × 구간 → 선로코드 규칙 (시뮬레이터 Router 단일 원천, 근거·확신도·가정ID)
+│   ├── sim_params.toml                # 시뮬레이터 파라미터 (블록·시격·역 용량·우선순위·회복운전·속도·분기점·KPI 정시 기준)
+│   └── scenarios/                     # What-If 시나리오 TOML (delays·schedule_shifts·overtakes·route_rules·params_override)
 ├── data/                              # (Git 추적 제외)
 │   ├── raw/                           # 원본 — 읽기 전용
 │   │   ├── ktx시간표.xlsx               # 가로형, 시트별 좌·우 하행/상행 블록, '비고'=운행요일
@@ -54,7 +54,8 @@ ax-data/
 │       ├── join_validation/                              # 조인 키 검증·제외 열차 리포트 CSV
 │       ├── simulation/<YYYYMMDD>_<시나리오>/              # 시뮬레이션 결과 (simulator.py)
 │       │   ├── train_events.{parquet,csv}                # 열차×역 계획/모의 도착·출발·지연
-│       │   ├── train_summary.csv / skipped_trains.csv / kpi.json / compare_vs_baseline.csv
+│       │   ├── train_summary.csv / skipped_trains.csv / kpi.json / kpi_headway.csv / kpi_delay_by_station_hour.csv
+│       │   └── compare_vs_baseline.csv / compare_by_station.csv (시나리오 실행 시)
 │       ├── imagery_checks/                               # 위성사진+OSM 오버레이 판독 이미지 (Esri, 재배포 금지)
 │       └── track_network/                                # 선로 네트워크 (build_track_network.py)
 │           ├── railway_tracks.geojson                    # 선로 way LineString (track_code·direction·maxspeed)
@@ -92,7 +93,7 @@ ax-data/
 - **지연 이벤트**: 코레일 = 열차×역 1행 (`obs_quality`: bracketed/first_seen/gap_gt_5min, `est_delay_dep_min`, `est_delay_arr_min`, `reported_delay_min`, `delay_valid`, `delay_band`, `is_outlier`). 지하철 = 열차×역 1행 (`recptn_dt_진입/도착/출발`, `arr_delay_min`, `dep_delay_min`, `delay_min`)
 - **선로 네트워크 선로코드**: `GB1` 경부1선(KTX·일반·화물, 구로 이남 급행), `GB2` 경부2선(1호선 완행, 서울 지하 직결), `GB3` 경부3선(서울~구로, 용산~구로 경인급행), `GU` 경의선, `HSL` 경부고속선, `SHL` 시흥연결선, `L1U` 서울 지하 1호선. `direction` = 하행/상행 (좌측통행 가정, T-09). 서울~구로는 선로별 배치, 구로 이남은 방향별 배치(GB2하|GB1하|GB1상|GB2상)
 - **서울기점 km**: 행신(−15.1) —경의선— 서울(0) —경부1선— 천안(95.8) 기준선 투영값 (OSM 측정, 공식 철도거리표 아님, T-10)
-- **시뮬레이션** (`uv run python -m ax_data.simulator --date YYYY-MM-DD [--scenario config/scenarios/x.toml]`): `train_events`의 `계통`(KTX_HSL/KTX_GB1/GEN/FRT/L1_GB_LOC/L1_GB_EXP/L1_GI_LOC/L1_GI_EXP/L1_SEOUL_EXP/L1_GM_SHUTTLE), `보간`(통과시각 보간 지점), `대피전환`(T-17), `plan_*`/`sim_*`, `arr_delay_min`/`dep_delay_min`. Baseline은 잔여 충돌이 있으므로(docs §7) 시나리오는 Baseline 대비 차이로 해석
+- **시뮬레이션** (`uv run python -m ax_data.simulator --date YYYY-MM-DD [--scenario config/scenarios/x.toml]`): `train_events`의 `계통`(KTX_HSL/KTX_GB1/GEN/FRT/L1_GB_LOC/L1_GB_EXP/L1_GI_LOC/L1_GI_EXP/L1_SEOUL_EXP/L1_GM_SHUTTLE), `보간`(통과시각 보간 지점), `대피전환`(T-17), `plan_*`/`sim_*`, `arr_delay_min`/`dep_delay_min`. Baseline은 잔여 충돌이 있으므로(docs §7) 시나리오는 Baseline 대비 차이로 해석. KPI: 종별 정시율(`[kpi.on_time_min]`), 선로별 시격 하위10% 여유·여유 1분 미만 비율, 역×시간대 지연 증가량. 시나리오 스키마는 `simulator.load_scenario` docstring 참고
 
 ---
 

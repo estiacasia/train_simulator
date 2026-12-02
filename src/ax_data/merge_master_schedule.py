@@ -124,6 +124,30 @@ HSL_BEYOND_KM = {
 }
 
 
+def apply_osm_distances() -> None:
+    """DIST_KM 병목 축 값을 선로 네트워크(OSM) 서울기점 km로 교체해 시뮬레이터와 거리 기준을 통일 (S-02, T-10).
+    data/processed/track_network/stations.csv 가 없으면 기존 근사값 유지."""
+    path = PROCESSED_DATA_DIR / "track_network" / "stations.csv"
+    if not path.exists():
+        print("  -> [거리] stations.csv 없음 — DIST_KM 근사값 사용 (build_track_network 먼저 실행 권장)")
+        return
+    st = pd.read_csv(path).dropna(subset=["서울기점_km"])
+    st = st[~st["좌표경고"].astype(bool)] if "좌표경고" in st else st
+    osm = dict(zip(st["역"], st["서울기점_km"]))
+    osm["서울"] = 0.0
+    changed = []
+    for name in list(DIST_KM):
+        if name in osm:
+            changed.append(f"{name} {DIST_KM[name]:.1f}→{osm[name]:.2f}")
+            DIST_KM[name] = float(osm[name])
+    DIST_KM["시흥연결선(분기점)"] = DIST_KM["금천구청"] + 0.4      # [가정] 분기점 = 금천구청 남측 0.4km (T-10)
+    if "천안아산" in osm:                                          # 고속선 너머 근사 거리도 천안아산 기준으로 평행 이동
+        shift = float(osm["천안아산"]) - 96.0
+        for k in HSL_BEYOND_KM:
+            HSL_BEYOND_KM[k] = round(HSL_BEYOND_KM[k] + shift, 2)
+    print(f"  -> [거리] OSM 서울기점 km 적용 {len(changed)}개 역: " + ", ".join(changed[:8]) + (" ..." if len(changed) > 8 else ""))
+
+
 def _hsl_km(st: str) -> float:
     return DIST_KM[st] if st in DIST_KM and st not in HSL_BEYOND_KM else HSL_BEYOND_KM[st]
 
@@ -481,6 +505,7 @@ def _interp_row(sample, t_no, mid, t_mid) -> dict:
 
 
 def load_and_interpolate_ktx(xlsx_path: Path) -> pd.DataFrame:
+    apply_osm_distances()
     xls = pd.ExcelFile(xlsx_path)
     all_recs = []
 
