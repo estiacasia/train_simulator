@@ -114,6 +114,20 @@ DIST_KM = {
 }
 
 
+# KTX 고속선 경유 병목 축 경로 (서울 → 시흥연결선 → 광명 → 천안아산)
+HSL_CORRIDOR_PATH = ["서울", "용산", "영등포", "금천구청", "시흥연결선(분기점)", "광명", "천안아산"]
+# [가정] 천안아산 너머 고속선 정차역의 서울기점 근사 거리(km, 고속선 경유). 무정차 KTX의 병목 축 통과시각 보간용 (S-23)
+#   천안아산(96.0)에서 역간 거리 근사치를 누적. 오차 ±수 km → 병목 구간 통과시각 오차 약 1분 이내
+HSL_BEYOND_KM = {
+    "오송": 124.8, "대전": 160.7, "김천(구미)": 234.7, "김천구미": 234.7, "서대구": 287.0, "동대구": 293.0,
+    "공주": 169.1, "익산": 213.0, "정읍": 256.0, "광주송정": 304.0,
+}
+
+
+def _hsl_km(st: str) -> float:
+    return DIST_KM[st] if st in DIST_KM and st not in HSL_BEYOND_KM else HSL_BEYOND_KM[st]
+
+
 def clean_label(val) -> str:
     if pd.isna(val):
         return ""
@@ -397,6 +411,75 @@ def _parse_horizontal_ktx_block(
     return records
 
 
+def _reference_runtimes(df_ktx: pd.DataFrame) -> dict:
+    """광명 정차 KTX의 서울·용산↔광명 순수 운행시간 중앙값(초). 무정차 KTX 광명 통과시각 추정 기준 (S-23)."""
+    out = {}
+    for a in ("서울", "용산"):
+        for d in ("하행", "상행"):
+            runs = []
+            for _, g in df_ktx[df_ktx["상하행"] == d].groupby(["운행요일", "열차번호"]):
+                s = {r["표준역명"]: r for _, r in g.iterrows()}
+                if a in s and "광명" in s:
+                    if d == "하행":
+                        t0 = time_to_sec(s[a]["출발또는통과시각"] or s[a]["도착시각"]); t1 = time_to_sec(s["광명"]["도착시각"])
+                    else:
+                        t0 = time_to_sec(s["광명"]["출발또는통과시각"]); t1 = time_to_sec(s[a]["도착시각"] or s[a]["출발또는통과시각"])
+                    if t0 is not None and t1 is not None and 0 < t1 - t0 < 3600:
+                        runs.append(t1 - t0)
+            if runs:
+                out[(a, d)] = float(np.median(runs))
+    return out
+
+
+def _interp_hsl_nonstop(st_a, st_b, t_a, t_b, stops, ref_run) -> list[tuple[str, float]]:
+    """병목 축 끝(서울·용산 등) ↔ 천안아산 너머 고속선 역 무정차 구간의 통과시각.
+    서울·용산 출발/도착이면 광명 통과시각을 기준 운행시간으로 먼저 정하고(도심 저속 구간 반영),
+    도심 구간 역은 비선형 보간, 천안아산은 광명~고속선 역 사이 거리 비례로 보간."""
+    down = st_a in HSL_CORRIDOR_PATH            # 열차 진행: 병목 축 → 남쪽 (하행)
+    end, far = (st_a, st_b) if down else (st_b, st_a)
+    t_end, t_far = (t_a, t_b) if down else (t_b, t_a)
+    k_end, k_far = DIST_KM[end], HSL_BEYOND_KM[far]
+    out = []
+    key = (end, "하행" if down else "상행")
+    gm_free = "광명" not in stops and DIST_KM[end] < DIST_KM["광명"]
+    if gm_free and key in ref_run:
+        t_gm = t_end + ref_run[key] if down else t_end - ref_run[key]
+        if (t_gm < t_far) if down else (t_gm > t_far):
+            k_gm = DIST_KM["광명"]
+            for mid in HSL_CORRIDOR_PATH:
+                km = DIST_KM[mid]
+                if mid in stops or not (k_end < km <= k_far):
+                    continue
+                if km < k_gm:          # 도심 구간: 끝역 ↔ 광명 비선형 보간
+                    r = (km - k_end) / (k_gm - k_end)
+                    t = nonlinear_interp_sec(t_end, t_gm, r) if down else nonlinear_interp_sec(t_gm, t_end, 1 - r)
+                elif km == k_gm:
+                    t = t_gm
+                else:                  # 고속선 구간: 광명 ↔ 먼 역 거리 비례
+                    r = (km - k_gm) / (k_far - k_gm)
+                    t = t_gm + (t_far - t_gm) * r
+                out.append((mid, t))
+            return out
+    # 기준 운행시간이 없거나 끝역이 광명·천안아산이면 전 구간 거리 비례 비선형 보간
+    for mid in HSL_CORRIDOR_PATH:
+        km = DIST_KM[mid]
+        if mid in stops or not (min(k_end, k_far) < km < max(k_end, k_far)):
+            continue
+        r = abs(km - _hsl_km(st_a)) / abs(_hsl_km(st_b) - _hsl_km(st_a))
+        out.append((mid, nonlinear_interp_sec(t_a, t_b, r, penalty_sec=45)))
+    return out
+
+
+def _interp_row(sample, t_no, mid, t_mid) -> dict:
+    return {
+        **{c: sample[c] for c in DAY_COLS},
+        "노선군": sample["노선군"], "시트명": sample["시트명"], "상하행": sample["상하행"], "열차번호": t_no,
+        "시발역_표준": sample["시발역_표준"], "종착역_표준": sample["종착역_표준"], "운행순서": 0,
+        "표준역명": mid, "역명_원본": f"{mid}(비선형보간)", "정차구분": "무정차통과(보간)",
+        "도착시각": None, "출발또는통과시각": sec_to_time(t_mid), "정차시간_초": 0,
+    }
+
+
 def load_and_interpolate_ktx(xlsx_path: Path) -> pd.DataFrame:
     xls = pd.ExcelFile(xlsx_path)
     all_recs = []
@@ -434,6 +517,9 @@ def load_and_interpolate_ktx(xlsx_path: Path) -> pd.DataFrame:
         ("용산", "천안아산", ["영등포", "금천구청", "시흥연결선(분기점)", "광명"]),
     ]
 
+    ref_run = _reference_runtimes(df_ktx)
+    print(f"  -> 서울·용산↔광명 기준 운행시간(분, 광명 정차 KTX 중앙값): "
+          + ", ".join(f"{a}{d} {v/60:.1f}" for (a, d), v in ref_run.items()))
     for (_days, t_no), grp in df_ktx.groupby(["운행요일", "열차번호"]):
         grp_sorted = grp.sort_values("운행순서")
         stops = grp_sorted["표준역명"].tolist()
@@ -450,9 +536,16 @@ def load_and_interpolate_ktx(xlsx_path: Path) -> pd.DataFrame:
             if t_a is None or t_b is None:
                 continue
 
-            for r_a, r_b, mid_nodes in interp_rules:
-                if (st_a == r_a and st_b == r_b) or (st_a == r_b and st_b == r_a):
-                    d_a, d_b = DIST_KM[st_a], DIST_KM[st_b]
+            matched = [(r_a, r_b, mids) for r_a, r_b, mids in interp_rules
+                       if (st_a == r_a and st_b == r_b) or (st_a == r_b and st_b == r_a)]
+            # 일반화 규칙: 병목 축 고속선 경로 역 ↔ 천안아산 너머 고속선 역(오송·대전·익산 등) 무정차 구간 (S-01, S-23)
+            if not matched and ((st_a in HSL_CORRIDOR_PATH and st_b in HSL_BEYOND_KM)
+                                or (st_b in HSL_CORRIDOR_PATH and st_a in HSL_BEYOND_KM)):
+                for mid, t_mid in _interp_hsl_nonstop(st_a, st_b, t_a, t_b, stops, ref_run):
+                    interp_rows.append(_interp_row(sample, t_no, mid, t_mid))
+                continue
+            for r_a, r_b, mid_nodes in matched:
+                    d_a, d_b = _hsl_km(st_a), _hsl_km(st_b)
                     span = abs(d_b - d_a)
                     if span == 0:
                         continue
@@ -716,7 +809,19 @@ def convert_base_day_fields(df_base: pd.DataFrame, general_remarks: dict[str, st
     gen = gen.drop_duplicates(subset=[c for c in COLS_ORDER if c != "운행순서"], keep="first")
 
     out = pd.concat([sub, gen], ignore_index=True)[COLS_ORDER]
-    return reclassify_base_lines(out)
+    return fix_zero_dwell_stops(reclassify_base_lines(out))
+
+
+def fix_zero_dwell_stops(df: pd.DataFrame) -> pd.DataFrame:
+    """일반열차 정차 행이 도착=출발로 기록돼 정차시간이 0초가 되는 문제 보정 (S-15).
+    원본 시간표의 단일 시각을 출발시각으로 보고 도착시각 = 출발 − 정차시간_초 로 설정."""
+    df = df.copy()
+    dwell = pd.to_numeric(df["정차시간_초"], errors="coerce").fillna(0)
+    mask = (df["노선군"].astype(str).str.startswith("일반열차") & (df["정차구분"] == "정차")
+            & (df["도착시각"] == df["출발또는통과시각"]) & (dwell > 0))
+    df.loc[mask, "도착시각"] = [sec_to_time(time_to_sec(d) - w) for d, w in zip(df.loc[mask, "출발또는통과시각"], dwell[mask])]
+    print(f"  -> 일반열차 정차시간 보정 {int(mask.sum())}행 (도착 = 출발 − 정차시간)")
+    return df
 
 
 # 병합본에서 지하철 노선군으로 들어간 코레일 일반열차 계통 재분류: (노선군, 시트명 접두) → 노선군

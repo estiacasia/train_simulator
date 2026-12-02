@@ -122,6 +122,8 @@ class Router:
             return "GB1"
         if cls in ("KTX_GB1", "GEN", "FRT", "L1_SEOUL_EXP"):
             return "GB1"
+        if cls == "L1_GM_SHUTTLE" and {a, b} <= {"금천구청", "시흥연결선(분기점)", "광명"}:
+            return "SHL"                                  # [가정] 광명셔틀이 KTX 시흥연결선 공유 (T-20)
         if cls in ("L1_GB_LOC", "L1_GI_LOC", "L1_GM_SHUTTLE"):
             return "GB2"
         if cls == "L1_GI_EXP":
@@ -166,6 +168,7 @@ class Train:
     priority: int
     nodes: list[Node] = field(default_factory=list)
     sections: list[Section] = field(default_factory=list)
+    members: set[str] = field(default_factory=set)     # 원본 열차번호 (중련 병합 시 전체)
 
 
 def _sec(v, cutoff: float) -> float | None:
@@ -243,8 +246,9 @@ def build_trains(master_day: pd.DataFrame, km: dict, router: Router, params: dic
             nodes.append(q)
         if not ok or not sections:
             skipped.append((tid, "본선 밖 경로(수서고속선 등)")); continue
-        trains.append(Train(tid, str(g["열차번호"].iloc[0]), g["노선군"].iloc[0], cls, direction,
-                            0 if fifo else int(prio.get(cls, 5)), nodes, sections))
+        tno = str(g["열차번호"].iloc[0])
+        trains.append(Train(tid, tno, g["노선군"].iloc[0], cls, direction,
+                            0 if fifo else int(prio.get(cls, 5)), nodes, sections, {tno}))
     trains, merged = merge_coupled(trains)
     skipped += merged
     return trains, pd.DataFrame(skipped, columns=["train", "사유"])
@@ -261,6 +265,7 @@ def merge_coupled(trains: list[Train]) -> tuple[list[Train], list]:
         head = grp[0]
         if len(grp) > 1:
             head.train_no = "+".join(t.train_no for t in grp)
+            head.members = set().union(*(t.members for t in grp))
             head.priority = min(t.priority for t in grp)
             merged += [(t.tid, f"중련 병합 → {head.tid}") for t in grp[1:]]
         out.append(head)
@@ -398,8 +403,9 @@ def train_process(env, tr: Train, infra: Infra, params: dict, extra: dict, rec: 
         hold_res, hold_req = st, sreq
         arr_t = env.now
         events.append({"node": nxt.name, "sim_arr": arr_t, "track_in": sec.track})
-        cur_key = (nxt.name, sec.track, tr.direction)
         if i + 1 < len(tr.sections):
+            # 순서 유지 키는 다음 구간(진출) 선로 기준 — 선로 전환 역에서 같은 선로로 나가는 열차끼리 비교 (T-18)
+            cur_key = (nxt.name, tr.sections[i + 1].track, tr.direction)
             infra.register(cur_key, tr.tid, nxt.plan_dep, tr.priority)
 
     events[-1]["sim_dep"] = env.now
@@ -441,7 +447,9 @@ def run(date: str, scenario: dict, params: dict) -> tuple[pd.DataFrame, pd.DataF
     # 지연 주입: (열차번호[, 노선군], 역) → 추가 정차(초)
     extra = {tr.tid: {} for tr in trains}
     for d in scenario["delays"]:
-        hit = [tr for tr in trains if tr.train_no == str(d["train"]) and d.get("노선군", tr.group) == tr.group]
+        want = str(d["train"])
+        hit = [tr for tr in trains
+               if (want == tr.train_no or want in tr.members) and d.get("노선군", tr.group) == tr.group]
         if not hit:
             print(f"  [시나리오] 열차 {d['train']} 없음 — 무시")
         for tr in hit:
