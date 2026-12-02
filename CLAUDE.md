@@ -26,31 +26,65 @@
 
 ```text
 ax-data/
-├── data/
-│   ├── raw/
-│   │   ├── ktx시간표.xlsx
-│   │   ├── 일반열차시간표.xlsx
-│   │   ├── 1호선평일_0901.xlsx
-│   │   ├── 1호선휴일_0901.xlsx
-│   │   ├── 경의중앙선평일_0901.xlsx
-│   │   ├── 경의중앙선휴일_0901.xlsx
-│   │   ├── 한국철도공사_화물열차운행 시간표_2*
+├── config/
+│   └── track_assignment_rules.csv     # 계통 × 구간 → 사용 선로코드 규칙표 (근거·확신도·관련 가정ID, 수기 관리)
+├── data/                              # (Git 추적 제외)
+│   ├── raw/                           # 원본 — 읽기 전용
+│   │   ├── ktx시간표.xlsx               # 가로형, 시트별 좌·우 하행/상행 블록, '비고'=운행요일
+│   │   ├── 일반열차시간표.xlsx           # 세로형 블록, '비 고' 행=운행요일 (빈칸=매일)
+│   │   ├── 1호선평일_0901.xlsx / 1호선휴일_0901.xlsx      # 역 행=도착, 다음 무라벨 행=출발 (휴일=토·일·공휴일)
+│   │   ├── 경의중앙선평일_0901.xlsx / 경의중앙선휴일_0901.xlsx  # 동일 구조, 'ITX청춘' 시트 포함
+│   │   ├── 한국철도공사_화물열차운행 시간표_20250414.csv   # 역별 행, '운행요일' 컬럼
 │   │   ├── korail_gis_cloud.db        # [메인 분석용] OCI 서버 안전 백업 DB
 │   │   ├── korail_gis_realtime.db     # 로컬 테스트용 DB
-│   │   └── collector.log
+│   │   ├── collector.log
+│   │   ├── png/                       # 참고 이미지 (외부 LLM 생성 배선 도식 — 1차 자료 아님)
+│   │   └── osm/
+│   │       ├── south-korea-YYYYMMDD.osm.pbf (+ .md5)  # Geofabrik 대한민국 OSM 추출본 (선로 네트워크 원천)
+│   │       └── tiles/                 # (대안) Overpass 구역별 응답 캐시
 │   └── processed/
-│       ├── 병목구간_통합시각표_광역및일반열차*
-│       └── 병목구간_기준스케줄_마스터_완성본*  # 실시간 데이터 조인 대상 기준 시간표
+│       ├── 병목구간_통합시각표_광역및일반열차_병합본.csv  # 1호선(일부)·경의중앙선·일반열차 병합본 (생성 스크립트 미보유, S-06)
+│       ├── 병목구간_기준스케줄_마스터_완성본.csv          # 기준 시간표 마스터 (merge_master_schedule.py)
+│       ├── realtime_korail_corridor_clean.{parquet,csv}  # 코레일 GIS 정제본 (clean_realtime.py)
+│       ├── realtime_subway_corridor_clean.{parquet,csv}  # 지하철 정제본
+│       ├── delay_events_korail.{parquet,csv}             # 코레일 열차×역 지연 이벤트 (join_realtime_schedule.py)
+│       ├── delay_events_subway.{parquet,csv}             # 지하철 열차×역 지연 이벤트
+│       ├── join_validation/                              # 조인 키 검증·제외 열차 리포트 CSV
+│       └── track_network/                                # 선로 네트워크 (build_track_network.py)
+│           ├── railway_tracks.geojson                    # 선로 way LineString (track_code·direction·maxspeed)
+│           ├── track_edges.csv                           # 그래프 간선 (OSM 노드 간)
+│           ├── stations.csv / stations_coords.json       # 역 좌표·서울기점 km·승강장 선로
+│           ├── station_platforms.csv                     # 승강장 × 선로코드 × 방향
+│           ├── crossovers.csv                            # 건넘선 위치·연결 선로
+│           ├── osm_corridor_extract.json                 # PBF 추출 캐시
+│           └── build_report.txt
+├── docs/
+│   └── ASSUMPTIONS_AND_LIMITATIONS.md  # 추정·보간·가정 목록 (R/S/D/T/V ID) 및 내부 데이터 보완 방안
 ├── notebooks/
 ├── src/
 │   └── ax_data/
 │       ├── __init__.py
+│       ├── collect_korail_gis.py      # 코레일 GIS + 서울 지하철 실시간 수집기 (OCI 서버 가동)
 │       ├── merge_master_schedule.py   # 정적 시간표 통합 → 마스터 스케줄 생성
-│       └── collect_korail_gis.py      # 코레일 GIS + 서울 지하철 실시간 수집기
+│       ├── service_calendar.py        # 운행요일·공휴일 판정 (runs_on, KR_HOLIDAYS)
+│       ├── clean_realtime.py          # 실시간 DB 정제 (읽기 전용 접속)
+│       ├── validate_join_keys.py      # 실시간 ↔ 마스터 조인 키 매칭률 검증
+│       ├── join_realtime_schedule.py  # 운행일별 조인 및 역별 지연량 산출
+│       └── build_track_network.py     # OSM 기반 선로 네트워크 구축
 ├── .env                               # SEOUL_SUBWAY_API_KEY (Git 추적 제외)
 ├── CLAUDE.md
-└── pyproject.toml
+└── pyproject.toml                     # 의존성: pandas, pyarrow, openpyxl, osmium 등
 ```
+
+### 3.1 주요 산출물 스키마
+- **마스터 스케줄** (`병목구간_기준스케줄_마스터_완성본.csv`): `시간표유형`(매일/평일/토요일/휴일/요일지정), `운행요일`(예: `금토일`, 항상 월화수목금토일 순), `공휴일운행`(Y/N/요일준용), `운행요일_원문`, `노선군`, `시트명`, `상하행`, `열차번호`, `시발역_표준`, `종착역_표준`, `운행순서`, `표준역명`, `역명_원본`, `정차구분`(정차/무정차통과/무정차통과(보간)/시발·기점출발/종착), `도착시각`, `출발또는통과시각`, `정차시간_초`, `구간분류`
+  - 특정 날짜의 유효 행은 반드시 `service_calendar.runs_on(master, date)`로 거를 것 (`요일구분` 컬럼은 폐지됨)
+  - 같은 날 `(노선군, 열차번호, 표준역명)`은 유일 (생성 시 점검)
+  - 노선군: 1호선, 경의중앙선, 고속열차(KTX/KTX-산천/KTX-이음/KTX-청룡), 일반열차(ITX-새마을/ITX-마음/ITX-청춘/무궁화/새마을), 화물열차
+- **정제 실시간**: 원본 컬럼 + `service_date`(03시 이전은 전일), `요일`, `공휴일`, `요일구분`(평일/토요일/휴일, 참고용), `trn_no_norm`/`train_no_norm`, `now_stn_std`·`next_stn_std`·`statn_nm_std`(표준역명)
+- **지연 이벤트**: 코레일 = 열차×역 1행 (`obs_quality`: bracketed/first_seen/gap_gt_5min, `est_delay_dep_min`, `est_delay_arr_min`, `reported_delay_min`, `delay_valid`, `delay_band`, `is_outlier`). 지하철 = 열차×역 1행 (`recptn_dt_진입/도착/출발`, `arr_delay_min`, `dep_delay_min`, `delay_min`)
+- **선로 네트워크 선로코드**: `GB1` 경부1선(KTX·일반·화물, 구로 이남 급행), `GB2` 경부2선(1호선 완행, 서울 지하 직결), `GB3` 경부3선(서울~구로, 용산~구로 경인급행), `GU` 경의선, `HSL` 경부고속선, `SHL` 시흥연결선, `L1U` 서울 지하 1호선. `direction` = 하행/상행 (좌측통행 가정, T-09). 서울~구로는 선로별 배치, 구로 이남은 방향별 배치(GB2하|GB1하|GB1상|GB2상)
+- **서울기점 km**: 행신(−15.1) —경의선— 서울(0) —경부1선— 천안(95.8) 기준선 투영값 (OSM 측정, 공식 철도거리표 아님, T-10)
 
 ---
 

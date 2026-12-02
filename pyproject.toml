@@ -12,6 +12,7 @@ dependencies = [
     "jupyter>=1.1.1",
     "matplotlib>=3.11.2",
     "openpyxl>=3.1.5",
+    "osmium>=4.3.2",
     "pandas>=3.1.1",
     "plotly>=7.2.0",
     "polars>=2.2.0",
