@@ -1,0 +1,14 @@
+# 예시 시나리오: 아침 첨두 돌발 지연 주입 (Baseline 대비 지연 전파 확인용)
+name = "example_peak_delay"
+description = "07:50 서울 출발 KTX 15 서울 10분 출발 지연 + 08:03 영등포 1호선 완행 K625 5분 지연"
+
+[[delays]]
+train = "15"
+"노선군" = "고속열차(KTX)"
+station = "서울"
+minutes = 10
+
+[[delays]]
+train = "K625"
+station = "영등포"
+minutes = 5
