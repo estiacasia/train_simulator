@@ -19,6 +19,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ax_data.service_calendar import (
+    DAY_COLS,
+    apply_saturday_override,
+    check_daily_uniqueness,
+    merge_day_sets,
+    parse_operating_days,
+    subway_day_fields,
+)
+
 
 # ==============================================================================
 # 1. 프로젝트 경로 자동 설정
@@ -54,7 +63,8 @@ OUTPUT_CSV = PROCESSED_DATA_DIR / "병목구간_기준스케줄_마스터_완성
 # 2. 공통 상수 및 유틸리티 함수
 # ==============================================================================
 COLS_ORDER = [
-    "요일구분", "노선군", "시트명", "상하행", "열차번호",
+    "시간표유형", "운행요일", "공휴일운행", "운행요일_원문",
+    "노선군", "시트명", "상하행", "열차번호",
     "시발역_표준", "종착역_표준", "운행순서", "표준역명", "역명_원본",
     "정차구분", "도착시각", "출발또는통과시각", "정차시간_초", "구간분류"
 ]
@@ -190,19 +200,8 @@ def sec_to_time(sec):
     return f"{h:02d}:{m:02d}:{s:02d}"
 
 
-def parse_day_types(remark):
-    if pd.isna(remark):
-        return ["평일", "휴일"]
-    r = clean_label(remark)
-    if not r or r in ("nan", "00:00:00", "매일", "상시", "전일"):
-        return ["평일", "휴일"]
-    has_wk = any(d in r for d in ("월", "화", "수", "목", "금", "평일"))
-    has_hol = any(d in r for d in ("토", "일", "휴일", "공휴", "주말"))
-    if has_wk and not has_hol:
-        return ["평일"]
-    if has_hol and not has_wk:
-        return ["휴일"]
-    return ["평일", "휴일"]
+# (구) parse_day_types: '금토일' 등을 평일·휴일 양쪽으로 넣는 문제가 있어
+#      service_calendar.parse_operating_days(요일 단위 운행요일)로 대체됨
 
 
 def nonlinear_interp_sec(t_start, t_end, ratio, penalty_sec=45):
@@ -338,7 +337,7 @@ def _parse_horizontal_ktx_block(
 
         t_type = normalize_ktx_type(df.iloc[r_idx, type_col]) if type_col is not None else "KTX"
         remark_val = df.iloc[r_idx, remark_col] if remark_col is not None else None
-        day_types = parse_day_types(remark_val)
+        day_fields = parse_operating_days(remark_val)
 
         valid_stops = []
         for c_idx, st_name, raw_h in station_cols:
@@ -379,23 +378,22 @@ def _parse_horizontal_ktx_block(
                     dwell = 120
                 stop_type = "정차"
 
-            for dt in day_types:
-                records.append({
-                    "요일구분": dt,
-                    "노선군": f"고속열차({t_type})",
-                    "시트명": f"KTX_{sheet_name}_{direction}",
-                    "상하행": direction,
-                    "열차번호": tno_str,
-                    "시발역_표준": orig,
-                    "종착역_표준": dest,
-                    "운행순서": s_i + 1,
-                    "표준역명": st_name,
-                    "역명_원본": st_name,
-                    "정차구분": stop_type,
-                    "도착시각": arr_t,
-                    "출발또는통과시각": dep_t,
-                    "정차시간_초": dwell,
-                })
+            records.append({
+                **day_fields,
+                "노선군": f"고속열차({t_type})",
+                "시트명": f"KTX_{sheet_name}_{direction}",
+                "상하행": direction,
+                "열차번호": tno_str,
+                "시발역_표준": orig,
+                "종착역_표준": dest,
+                "운행순서": s_i + 1,
+                "표준역명": st_name,
+                "역명_원본": st_name,
+                "정차구분": stop_type,
+                "도착시각": arr_t,
+                "출발또는통과시각": dep_t,
+                "정차시간_초": dwell,
+            })
     return records
 
 
@@ -422,7 +420,7 @@ def load_and_interpolate_ktx(xlsx_path: Path) -> pd.DataFrame:
 
     df_ktx = pd.DataFrame(all_recs)
     # 시트 간 중복 열차 제거
-    df_ktx = df_ktx.drop_duplicates(subset=["요일구분", "열차번호", "표준역명"], keep="first").copy()
+    df_ktx = df_ktx.drop_duplicates(subset=["운행요일", "열차번호", "표준역명"], keep="first").copy()
 
     # 구간별 비선형 보간 (가감속 페널티 45초 반영)
     interp_rows = []
@@ -436,7 +434,7 @@ def load_and_interpolate_ktx(xlsx_path: Path) -> pd.DataFrame:
         ("용산", "천안아산", ["영등포", "금천구청", "시흥연결선(분기점)", "광명"]),
     ]
 
-    for (dt, t_no), grp in df_ktx.groupby(["요일구분", "열차번호"]):
+    for (_days, t_no), grp in df_ktx.groupby(["운행요일", "열차번호"]):
         grp_sorted = grp.sort_values("운행순서")
         stops = grp_sorted["표준역명"].tolist()
         sample = grp_sorted.iloc[0]
@@ -464,7 +462,7 @@ def load_and_interpolate_ktx(xlsx_path: Path) -> pd.DataFrame:
                         ratio = abs(DIST_KM[mid] - d_a) / span
                         t_mid = nonlinear_interp_sec(t_a, t_b, ratio, penalty_sec=45)
                         interp_rows.append({
-                            "요일구분": dt,
+                            **{c: sample[c] for c in DAY_COLS},
                             "노선군": sample["노선군"],
                             "시트명": sample["시트명"],
                             "상하행": sample["상하행"],
@@ -543,33 +541,197 @@ def load_and_map_freight(csv_path: Path) -> pd.DataFrame:
             else:
                 stop_type, dwell = "정차", int(diff)
 
-        day_types = parse_day_types(row["운행요일_raw"])
-        for dt in day_types:
-            records.append({
-                "요일구분": dt,
-                "노선군": "화물열차",
-                # 노선(경부선->경의선) 전환 시에도 하나의 열차 시퀀스로 유지되도록 상하행 기준으로 통일
-                "시트명": f"화물_{row['상하행_clean']}",
-                "상하행": row["상하행_clean"],
-                "열차번호": row["열차번호_clean"],
-                "시발역_표준": row["시발역_표준"],
-                "종착역_표준": row["종착역_표준"],
-                "운행순서": int(row["순서_num"]),
-                "표준역명": row["표준역명"],
-                "역명_원본": str(row["역명"]).strip(),
-                "정차구분": stop_type,
-                "도착시각": arr_t,
-                "출발또는통과시각": dep_t,
-                "정차시간_초": dwell,
-                "구간분류": classify_corridor(row["표준역명"]),
-            })
+        records.append({
+            **parse_operating_days(row["운행요일_raw"]),
+            "노선군": "화물열차",
+            # 노선(경부선->경의선) 전환 시에도 하나의 열차 시퀀스로 유지되도록 상하행 기준으로 통일
+            "시트명": f"화물_{row['상하행_clean']}",
+            "상하행": row["상하행_clean"],
+            "열차번호": row["열차번호_clean"],
+            "시발역_표준": row["시발역_표준"],
+            "종착역_표준": row["종착역_표준"],
+            "운행순서": int(row["순서_num"]),
+            "표준역명": row["표준역명"],
+            "역명_원본": str(row["역명"]).strip(),
+            "정차구분": stop_type,
+            "도착시각": arr_t,
+            "출발또는통과시각": dep_t,
+            "정차시간_초": dwell,
+            "구간분류": classify_corridor(row["표준역명"]),
+        })
 
     if not records:
         return pd.DataFrame(columns=COLS_ORDER)
 
     df_out = pd.DataFrame(records)
-    df_out = df_out.drop_duplicates(subset=["요일구분", "열차번호", "상하행", "표준역명"], keep="first")
+    df_out = df_out.drop_duplicates(subset=["운행요일", "열차번호", "상하행", "표준역명"], keep="first")
     return df_out[COLS_ORDER]
+
+
+# ==============================================================================
+# 4-1. 1호선 경인/경인급행 시트 보강 (병합본에서 누락된 계통)
+#   - 세로형: 역 라벨 행 = 도착시각, 바로 아래 무라벨 행 = 출발시각
+#   - 도착 공란 + 출발만 존재 → 무정차통과, 첫 정차 → 시발/기점출발, 마지막 → 종착
+#   - 병합본(base)에 이미 존재하는 시트명은 건너뛰어 중복 방지
+# ==============================================================================
+# 1호선 시간표 파일: data/raw/1호선{평일|토요일|휴일}_*.xlsx 자동 탐색 (토요일 파일은 추가 시 자동 반영)
+LINE1_DAY_TYPES = ("평일", "토요일", "휴일")
+
+# 1호선 시간표 약칭 → 표준역명 (기존 병합본의 역명_원본↔표준역명 매핑과 동일)
+LINE1_ABBR = {
+    "지하서": "서울(지하)", "1지청": "청량리(지하)", "평지제": "평택지제", "성균관": "성균관대",
+    "금천구": "금천구청", "가산디": "가산디지털단지", "시흥연": "시흥연결선(분기점)",
+    "온양온": "온양온천", "동두중": "동두천중앙", "1동대": "동대문", "종로5": "종로5가",
+    "1종로": "종로3가",
+}
+
+
+def line1_station_name(val) -> str:
+    s = clean_label(val)
+    return LINE1_ABBR.get(s, normalize_station_name(s))
+
+
+def _parse_line1_vertical_sheet(df: pd.DataFrame, day_type: str, sheet_name: str) -> list[dict]:
+    label_col = df.iloc[:, 0].map(clean_label)
+    hdr = {lbl: i for i, lbl in label_col.items() if lbl in ("시발역", "종착역", "열차번호")}
+    if "열차번호" not in hdr:
+        return []
+    direction = "상행" if sheet_name.endswith("_상") else "하행"
+
+    # (역명, 도착행, 출발행) 시퀀스
+    st_rows = []
+    for r in range(hdr["열차번호"] + 1, len(df)):
+        lbl = label_col.iloc[r]
+        if lbl:
+            dep_r = r + 1 if (r + 1 < len(df) and not label_col.iloc[r + 1]) else None
+            st_rows.append((line1_station_name(lbl), clean_label(lbl), r, dep_r))
+
+    records = []
+    for c in range(1, df.shape[1]):
+        tno = clean_label(df.iloc[hdr["열차번호"], c])
+        if not tno or tno.lower() == "nan":
+            continue
+        orig = line1_station_name(df.iloc[hdr["시발역"], c]) if "시발역" in hdr else ""
+        dest = line1_station_name(df.iloc[hdr["종착역"], c]) if "종착역" in hdr else ""
+
+        stops = []
+        for seq, (st, raw, ar, dr) in enumerate(st_rows, start=1):
+            arr = normalize_time_str(df.iloc[ar, c], treat_midnight_as_none=False)
+            dep = normalize_time_str(df.iloc[dr, c], treat_midnight_as_none=False) if dr is not None else None
+            if arr or dep:
+                stops.append((seq, st, raw, arr, dep))
+        for i, (seq, st, raw, arr, dep) in enumerate(stops):
+            if st not in TARGET_STATIONS:
+                continue
+            if i == 0:
+                stop_type, arr_t, dep_t, dwell = "시발/기점출발", None, dep or arr, 0
+            elif i == len(stops) - 1:
+                stop_type, arr_t, dep_t, dwell = "종착", arr or dep, None, 0
+            elif arr is None:
+                stop_type, arr_t, dep_t, dwell = "무정차통과", None, dep, 0
+            else:
+                t_a, t_d = time_to_sec(arr), time_to_sec(dep) if dep else None
+                dwell = int((t_d - t_a) % 86400) if t_d is not None else 0
+                stop_type, arr_t, dep_t = "정차", arr, dep or arr
+            records.append({
+                **subway_day_fields(day_type), "노선군": "1호선", "시트명": sheet_name, "상하행": direction,
+                "열차번호": tno, "시발역_표준": orig, "종착역_표준": dest, "운행순서": seq,
+                "표준역명": st, "역명_원본": raw, "정차구분": stop_type,
+                "도착시각": arr_t, "출발또는통과시각": dep_t, "정차시간_초": dwell,
+                "구간분류": classify_corridor(st),
+            })
+    return records
+
+
+def load_line1_extra_sheets(existing_sheets: set[str]) -> pd.DataFrame:
+    """병합본에 없는 1호선 시트만 직접 파싱 (현재: 경인/경인급행, 토요일 파일 추가 시 전 시트)."""
+    recs = []
+    for day_type in LINE1_DAY_TYPES:
+        for path in sorted(RAW_DATA_DIR.glob(f"1호선{day_type}_*.xlsx")):
+            xls = pd.ExcelFile(path)
+            for sh in xls.sheet_names:
+                if day_type != "토요일" and sh in existing_sheets:  # 병합본에는 토요일 시트가 없음
+                    continue
+                df = pd.read_excel(path, sheet_name=sh, header=None)
+                recs.extend(_parse_line1_vertical_sheet(df, day_type, sh))
+    if not recs:
+        return pd.DataFrame(columns=COLS_ORDER)
+    return pd.DataFrame(recs)[COLS_ORDER]
+
+
+# ==============================================================================
+# 4-2. 병합본(요일구분 평일/휴일) → 운행요일 컬럼 변환
+#   - 1호선·경의중앙선: 시간표 파일 단위 평일/휴일 → subway_day_fields
+#   - 일반열차: 원본 일반열차시간표.xlsx '비 고' 행의 열차별 운행요일 사용 (빈칸 = 매일)
+#               → 평일·휴일로 중복 수록된 동일 행은 1행으로 축약
+# ==============================================================================
+GENERAL_XLSX_NAME = "일반열차시간표.xlsx"
+
+
+def load_general_train_remarks(xlsx_path: Path) -> dict[str, str]:
+    """일반열차 시간표의 열차번호 → 비고(운행요일) 매핑."""
+    xls = pd.ExcelFile(xlsx_path)
+    remarks: dict[str, str] = {}
+    for sh in xls.sheet_names:
+        if any(k in sh for k in ("보는방법", "안내", "목차")):
+            continue
+        df = pd.read_excel(xlsx_path, sheet_name=sh, header=None)
+        labels = df.iloc[:, 0].map(clean_label)
+        tno_rows = [i for i, v in labels.items() if v == "열차번호"]
+        rem_rows = [i for i, v in labels.items() if v == "비고"]
+        for t in tno_rows:
+            r = min((x for x in rem_rows if x > t), default=None)
+            if r is None:
+                continue
+            for c in range(1, df.shape[1]):
+                tno = clean_label(df.iat[t, c]).removesuffix(".0")
+                if tno.isdigit():
+                    remarks.setdefault(tno, clean_label(df.iat[r, c]))
+    return remarks
+
+
+def convert_base_day_fields(df_base: pd.DataFrame, general_remarks: dict[str, str]) -> pd.DataFrame:
+    df = df_base.copy()
+    is_subway = df["노선군"].isin(["1호선", "경의중앙선"])
+
+    sub = df[is_subway].copy()
+    sub_fields = pd.DataFrame([subway_day_fields(v) for v in sub["요일구분"]], index=sub.index)
+    sub = pd.concat([sub.drop(columns=["요일구분"]), sub_fields], axis=1)
+
+    gen = df[~is_subway].copy()
+    present = gen.groupby("열차번호")["요일구분"].agg(lambda s: frozenset(s))
+    def fields_for(tno):
+        rem = general_remarks.get(str(tno))
+        if rem is not None:
+            return parse_operating_days(rem)
+        days = present.get(tno, frozenset())
+        if days == {"평일"}:
+            return {**parse_operating_days("월화수목금"), "운행요일_원문": "병합본_평일"}
+        if days == {"휴일"}:
+            return {**parse_operating_days("토일"), "운행요일_원문": "병합본_휴일"}
+        return {**parse_operating_days("매일"), "운행요일_원문": "병합본_평일+휴일"}
+    fmap = {t: fields_for(t) for t in gen["열차번호"].unique()}
+    gen_fields = pd.DataFrame([fmap[t] for t in gen["열차번호"]], index=gen.index)
+    gen = pd.concat([gen.drop(columns=["요일구분"]), gen_fields], axis=1)
+    gen = gen.drop_duplicates(subset=[c for c in COLS_ORDER if c != "운행순서"], keep="first")
+
+    out = pd.concat([sub, gen], ignore_index=True)[COLS_ORDER]
+    return reclassify_base_lines(out)
+
+
+# 병합본에서 지하철 노선군으로 들어간 코레일 일반열차 계통 재분류: (노선군, 시트명 접두) → 노선군
+#  - 경의중앙선 엑셀의 'ITX청춘 상/하행' 시트 = 용산 발착 ITX-청춘 → 코레일 GIS(trn_case='ITX-청춘')와 조인
+BASE_LINE_RECLASSIFY = {
+    ("경의중앙선", "ITX청춘"): "일반열차(ITX-청춘)",
+}
+
+
+def reclassify_base_lines(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    for (line, sheet_prefix), new_line in BASE_LINE_RECLASSIFY.items():
+        mask = (df["노선군"] == line) & df["시트명"].astype(str).str.startswith(sheet_prefix)
+        df.loc[mask, "노선군"] = new_line
+    return df
 
 
 # ==============================================================================
@@ -580,7 +742,7 @@ def reindex_train_sequences(df_all: pd.DataFrame) -> pd.DataFrame:
     event_time = df["출발또는통과시각"].fillna(df["도착시각"])
     df["_sec"] = event_time.apply(time_to_sec).fillna(0)
 
-    grp_cols = ["요일구분", "노선군", "시트명", "열차번호"]
+    grp_cols = ["운행요일", "노선군", "시트명", "열차번호"]
     span = df.groupby(grp_cols)["_sec"].transform(lambda s: s.max() - s.min())
     df["_sort_sec"] = np.where((span > 43200) & (df["_sec"] < 21600), df["_sec"] + 86400, df["_sec"])
 
@@ -599,8 +761,17 @@ def main():
     freight_csv_path = resolve_input_file(FREIGHT_CSV_NAME, [RAW_DATA_DIR, PROCESSED_DATA_DIR])
 
     print(f"[1/4] 광역+일반열차 병합본 로드 중... ({base_csv_path})")
-    df_base = read_csv_auto(base_csv_path)[COLS_ORDER]
-    print(f"  -> 완료: {len(df_base):,}행")
+    df_base = read_csv_auto(base_csv_path)
+    base_sheets = set(df_base["시트명"].unique())
+    general_xlsx = resolve_input_file(GENERAL_XLSX_NAME, [RAW_DATA_DIR])
+    df_base = convert_base_day_fields(df_base, load_general_train_remarks(general_xlsx))
+    print(f"  -> 완료: {len(df_base):,}행 (요일구분 → 운행요일 변환, 일반열차 비고: {general_xlsx.name})")
+
+    print("[1+/4] 1호선 미병합 시트 보강 중...")
+    df_l1x = load_line1_extra_sheets(base_sheets)
+    print(f"  -> 완료: {len(df_l1x):,}행 (고유 열차 {df_l1x['열차번호'].nunique():,}개, "
+          f"시트 {sorted(df_l1x['시트명'].unique())})")
+    df_base = pd.concat([df_base, df_l1x], ignore_index=True)
 
     print(f"[2/4] KTX 시간표 파싱 및 비선형 보간 중... ({ktx_xlsx_path})")
     df_ktx = load_and_interpolate_ktx(ktx_xlsx_path)
@@ -612,16 +783,24 @@ def main():
 
     print("[4/4] 전체 4개 열차군 통합 및 운행순서(1, 2, 3...) 재정렬 중...")
     df_master = pd.concat([df_base, df_ktx, df_freight], ignore_index=True)
+    df_master = apply_saturday_override(df_master)
     df_master = reindex_train_sequences(df_master)
 
     df_master.to_csv(OUTPUT_CSV, index=False, encoding="utf-8-sig")
     print(f"\n[성공] 최종 마스터 테이블 생성 완료: {OUTPUT_CSV} (총 {len(df_master):,}행)")
-    print("\n=== 노선군별 집계 ===")
+    print("\n=== 노선군 × 시간표유형 집계 ===")
     print(
-        df_master.groupby(["요일구분", "노선군"])
+        df_master.groupby(["노선군", "시간표유형"])
         .agg(고유열차수=("열차번호", "nunique"), 이벤트수=("열차번호", "count"))
         .to_string()
     )
+    print("\n=== 운행일 유형별 유효 열차 수 / 같은 날 (노선군,열차번호,표준역명) 중복 점검 ===")
+    uniq = check_daily_uniqueness(df_master, ["노선군", "열차번호", "표준역명"])
+    from ax_data.service_calendar import runs_on
+    import datetime as _dt
+    probes = [_dt.date(2026, 11, 30) + _dt.timedelta(days=i) for i in range(7)] + [_dt.date(2026, 12, 25)]
+    uniq["유효열차"] = [df_master[runs_on(df_master, d)].drop_duplicates(["노선군", "열차번호"]).shape[0] for d in probes]
+    print(uniq.to_string(index=False))
 
 
 if __name__ == "__main__":
