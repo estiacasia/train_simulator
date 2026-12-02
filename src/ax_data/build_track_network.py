@@ -344,24 +344,65 @@ def assign_directions(ways, code, st_xy) -> dict[int, str | None]:
         if code[wid] in MAINLINE_CODES:
             by_code[code[wid]].append(wid)
     idx_by_code = {c: TrackIndex({w: pts[w] for w in wids}) for c, wids in by_code.items()}
-    direction = {}
+    direction, conf = {}, {}
     for c, wids in by_code.items():
         for wid in wids:
-            p = pts[wid]
-            mid = p[len(p) // 2]
-            others = [(d, o) for d, o in idx_by_code[c].within(mid, PAIR_SEARCH_M) if o != wid and d > 1.0]
-            if not others:
-                direction[wid] = None
+            votes = collections.Counter()
+            for s, (a, b) in _samples(pts[wid], step=DIRECTION_SAMPLE_M):
+                others = [(d, o) for d, o in idx_by_code[c].within(s, PAIR_SEARCH_M) if o != wid and d > 1.0]
+                if not others:
+                    continue
+                _, o = min(others)
+                cp = _closest_point(s, pts[o])          # 짝 선로 위 실제 최근접점
+                ox, oy = cp[0] - s[0], cp[1] - s[1]
+                # 선로 국소 진행 방향을 하행(행신→서울→천안) 쪽으로 맞춤
+                tx, ty = b[0] - a[0], b[1] - a[1]
+                cx, cy = corridor_direction(s, st_xy)
+                if tx * cx + ty * cy < 0:
+                    tx, ty = -tx, -ty
+                cross = tx * oy - ty * ox
+                # 짝이 진행 방향 오른쪽(cross<0)이면 자신이 왼쪽 → 하행선 (좌측통행)
+                votes["하행" if cross < 0 else "상행"] += 1
+            if not votes:
+                direction[wid], conf[wid] = None, None
                 continue
-            _, o = min(others)
-            # 짝 선로 위 가장 가까운 점
-            q = min(((seg_dist(mid, a, b), a, b) for a, b in zip(pts[o], pts[o][1:])), key=lambda x: x[0])
-            ox, oy = (q[1][0] + q[2][0]) / 2 - mid[0], (q[1][1] + q[2][1]) / 2 - mid[1]
-            dx, dy = corridor_direction(mid, st_xy)
-            cross = dx * oy - dy * ox
-            # 짝이 진행 방향 오른쪽(cross<0)이면 자신이 왼쪽 → 하행선
-            direction[wid] = "하행" if cross < 0 else "상행"
-    return direction
+            best, n = votes.most_common(1)[0]
+            share = n / sum(votes.values())
+            direction[wid] = best if share >= 0.6 else None
+            conf[wid] = round(share, 2)
+    return direction, conf
+
+
+DIRECTION_SAMPLE_M = 50.0
+
+
+def _samples(pts, step: float):
+    """polyline 을 step 간격으로 샘플링 → (점, 해당 선분 (a,b)) 목록. 짧은 way 는 중점 1개."""
+    out, acc = [], 0.0
+    for a, b in zip(pts, pts[1:]):
+        L = math.dist(a, b)
+        while acc <= L and L > 0:
+            t = acc / L
+            out.append(((a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])), (a, b)))
+            acc += step
+        acc -= L
+    if not out and len(pts) > 1:
+        a, b = pts[len(pts) // 2 - 1], pts[len(pts) // 2]
+        out.append((((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), (a, b)))
+    return out
+
+
+def _closest_point(p, pts):
+    best = (1e18, pts[0])
+    for a, b in zip(pts, pts[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L = dx * dx + dy * dy
+        t = 0.0 if L == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L))
+        q = (a[0] + t * dx, a[1] + t * dy)
+        d = math.dist(p, q)
+        if d < best[0]:
+            best = (d, q)
+    return best[1]
 
 
 # ==============================================================================
@@ -477,7 +518,7 @@ def main(source: str = "auto", refresh: bool = False) -> None:
     code = assign_track_codes(ways, node_ways)
     st_ll = pick_station_points(stations, ways, code)
     st_xy = {k: xy(*v) for k, v in st_ll.items()}
-    direction = assign_directions(ways, code, st_xy)
+    direction, dir_conf = assign_directions(ways, code, st_xy)
     edges = build_edges(ways, code, direction)
 
     # --- 서울 기점 거리: GB1(경부) / GU(경의선) / HSL·SHL(고속) 그래프 최단거리
@@ -582,6 +623,7 @@ def main(source: str = "auto", refresh: bool = False) -> None:
             "geometry": {"type": "LineString", "coordinates": [[g["lon"], g["lat"]] for g in w["geometry"]]},
             "properties": {
                 "way_id": wid, "track_code": code[wid], "direction": direction.get(wid),
+                "direction_conf": dir_conf.get(wid),
                 "name": w["tags"].get("name"), "alt_name": w["tags"].get("alt_name"),
                 "railway": w["tags"].get("railway"), "service": w["tags"].get("service"),
                 "maxspeed": w["tags"].get("maxspeed"),
@@ -607,6 +649,10 @@ def main(source: str = "auto", refresh: bool = False) -> None:
     lines.append("선로코드별 way 수: " + ", ".join(f"{k} {v}" for k, v in sorted(cc.items())))
     dd = collections.Counter((code[w], direction.get(w)) for w in ways if code[w] in MAINLINE_CODES)
     lines.append("방향 판정(선로코드, 방향): " + ", ".join(f"{k[0]}-{k[1]} {v}" for k, v in sorted(dd.items(), key=str)))
+    mixed = [(wid, code[wid], dir_conf[wid]) for wid in ways
+             if code[wid] in MAINLINE_CODES and dir_conf.get(wid) is not None and dir_conf[wid] < 0.9]
+    lines.append(f"방향 판정 일치율 0.9 미만 way {len(mixed)}개 (배치 전환·역 구내 의심): "
+                 + ", ".join(f"{w}({c},{s})" for w, c, s in mixed[:15]))
     lines.append("")
     lines.append("[역별 서울 기점 거리·승강장 선로] (하=하행선, 상=상행선)")
     lines.append(st_df.drop(columns=["lat", "lon", "대상역"]).to_string(index=False))
