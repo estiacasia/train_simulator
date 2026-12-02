@@ -113,3 +113,5 @@ ax-data/
 - 새로운 분석·전처리·시뮬레이션 코드를 작성하기 전에 반드시 아래 파일을 먼저 확인해 정확한 파일명과 컬럼 스키마를 파악할 것:
   1. `data/processed/` 내 실제 파일명 및 상위 행(컬럼 구조)
   2. `src/ax_data/merge_master_schedule.py` (열차번호 정규화 및 역명 매핑 규칙 일치 여부 확인)
+  3. `docs/ASSUMPTIONS_AND_LIMITATIONS.md` (공개데이터 한계로 추정·보간·가정한 항목 목록)
+- 실제 정보를 알 수 없어 추정·보간·가정으로 처리하는 작업을 새로 도입하거나 해소하면 `docs/ASSUMPTIONS_AND_LIMITATIONS.md`에 ID·현재 처리·한계·코레일 내부 데이터 보완 방안을 반드시 기록할 것 (향후 내부 데이터 기반 고도화 시 교체 체크리스트로 사용)
