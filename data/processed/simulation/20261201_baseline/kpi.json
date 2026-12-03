@@ -1,0 +1,182 @@
+{
+ "kpi": {
+  "trains": 1205,
+  "sum_final_delay_min": 1633.4,
+  "sum_stop_arrival_delay_min": 3983.8,
+  "delayed_trains_final_ge_1min": 291,
+  "on_time_rate_final_pct": 93.28,
+  "on_time_rate_by_class_pct": {
+   "FRT": 100.0,
+   "GEN": 67.7,
+   "KTX_GB1": 90.0,
+   "KTX_HSL": 84.1,
+   "L1_GB_EXP": 93.6,
+   "L1_GB_LOC": 100.0,
+   "L1_GI_EXP": 100.0,
+   "L1_GI_LOC": 100.0,
+   "L1_GM_SHUTTLE": 100.0,
+   "L1_SEOUL_EXP": 100.0
+  },
+  "max_delay_min": 25.05,
+  "headway_p10_margin_s_by_track": {
+   "GB1": 0.0,
+   "GB2": 270.0,
+   "GB3": 180.0,
+   "GU": 418.9,
+   "HSL": 53.8,
+   "SHL": 64.5
+  },
+  "headway_tight_share_by_track": {
+   "GB1": 0.258,
+   "GB2": 0.022,
+   "GB3": 0.0,
+   "GU": 0.01,
+   "HSL": 0.092,
+   "SHL": 0.116
+  }
+ },
+ "scenario": {
+  "name": "baseline",
+  "delays": []
+ },
+ "params": {
+  "general": {
+   "service_day_cutoff_hour": 3,
+   "clearance_s": 10
+  },
+  "track": {
+   "GB1": {
+    "block_km": 1.2,
+    "min_headway_s": 120
+   },
+   "GB2": {
+    "block_km": 0.45,
+    "min_headway_s": 120
+   },
+   "GB3": {
+    "block_km": 0.45,
+    "min_headway_s": 150
+   },
+   "SHL": {
+    "block_km": 1.5,
+    "min_headway_s": 150
+   },
+   "HSL": {
+    "block_km": 1.5,
+    "min_headway_s": 180
+   },
+   "GU": {
+    "block_km": 1.0,
+    "min_headway_s": 100
+   }
+  },
+  "recovery": {
+   "runtime_pct": 0.0,
+   "dwell_pct": 0.0,
+   "min_dwell_s": 20
+  },
+  "dispatch": {
+   "mode": "priority",
+   "keep_order": "same_priority",
+   "priority": {
+    "KTX_HSL": 0,
+    "KTX_GB1": 0,
+    "GEN": 1,
+    "L1_SEOUL_EXP": 2,
+    "L1_GB_EXP": 2,
+    "L1_GI_EXP": 2,
+    "L1_GB_LOC": 3,
+    "L1_GI_LOC": 3,
+    "L1_GM_SHUTTLE": 3,
+    "FRT": 4
+   }
+  },
+  "routing": {
+   "min_section_speed_kmh": 30
+  },
+  "station_capacity": {
+   "default": 1,
+   "name_overrides_apply_to": [
+    "GB1",
+    "GB3",
+    "GU",
+    "SHL",
+    "HSL"
+   ],
+   "overrides": {
+    "영등포:GB2": 2,
+    "금천구청:GB2": 2,
+    "구로:GB2": 2,
+    "병점:GB2": 2,
+    "천안:GB2": 2,
+    "서울": 4,
+    "서울(지하)": 1,
+    "용산": 3,
+    "노량진": 2,
+    "대방": 2,
+    "영등포": 2,
+    "구로": 3,
+    "금천구청": 2,
+    "안양": 2,
+    "군포": 2,
+    "의왕": 2,
+    "수원": 3,
+    "세류": 2,
+    "병점": 2,
+    "오산": 2,
+    "서정리": 2,
+    "평택": 2,
+    "성환": 2,
+    "직산": 2,
+    "두정": 2,
+    "천안": 3,
+    "행신": 3,
+    "광명": 3,
+    "천안아산": 2
+   }
+  },
+  "speed": {
+   "accel_decel_penalty_s": 45,
+   "track_default_kmh": {
+    "GB1": 120,
+    "GB2": 100,
+    "GB3": 100,
+    "GU": 100,
+    "SHL": 150,
+    "HSL": 300
+   },
+   "class_cap_kmh": {
+    "KTX_HSL": 300,
+    "KTX_GB1": 150,
+    "GEN": 150,
+    "FRT": 90,
+    "L1_GB_EXP": 110,
+    "L1_GB_LOC": 110,
+    "L1_GI_EXP": 110,
+    "L1_GI_LOC": 110,
+    "L1_SEOUL_EXP": 110,
+    "L1_GM_SHUTTLE": 110
+   }
+  },
+  "junction": {
+   "enabled": true,
+   "switch_clear_s": 40,
+   "pass_clear_s": 15
+  },
+  "kpi": {
+   "on_time_min": {
+    "default": 5,
+    "KTX_HSL": 5,
+    "KTX_GB1": 5,
+    "GEN": 10,
+    "FRT": 30,
+    "L1_GB_LOC": 5,
+    "L1_GB_EXP": 5,
+    "L1_GI_LOC": 5,
+    "L1_GI_EXP": 5,
+    "L1_SEOUL_EXP": 5,
+    "L1_GM_SHUTTLE": 5
+   }
+  }
+ }
+}

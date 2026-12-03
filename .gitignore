@@ -9,6 +9,14 @@ wheels/
 # Virtual environments
 .venv/
 
-data/
+# data/ — [임시] 사내 보안 정책 예외 처리 전까지 Git으로 백업 (2026-12-03)
+#   정책 예외 처리 후에는 아래 줄의 주석을 해제해 다시 추적에서 제외할 것
+# data/
+# 백업에서도 제외: GitHub 100MB 한도 초과·재다운로드 가능(Geofabrik), Esri 위성사진(재배포 금지), SQLite 임시 파일
+data/raw/osm/*.osm.pbf
+data/raw/osm/tiles/
+data/processed/imagery_checks/*.png
+data/**/*.db-shm
+data/**/*.db-wal
 .env
 .idea/

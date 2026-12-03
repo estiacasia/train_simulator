@@ -1,0 +1,193 @@
+OSM 스냅샷: south-korea-20261202.osm.pbf (osm_base Geofabrik south-korea-20261202.osm.pbf)
+선로 way 4,079 | 간선 23,377 | 승강장 401 | 역 노드 511
+선로코드별 way 수: GB1 231, GB2 217, GB3 47, GU 106, HSL 176, L1U 28, SHL 6
+방향 판정(선로코드, 방향): GB1-상행 114, GB1-하행 113, GB1-None 4, GB2-상행 109, GB2-하행 101, GB2-None 7, GB3-상행 24, GB3-하행 18, GB3-None 5, GU-상행 49, GU-하행 51, GU-None 6, HSL-상행 89, HSL-하행 85, HSL-None 2, L1U-상행 14, L1U-하행 14, SHL-상행 3, SHL-하행 3
+방향 판정 일치율 0.9 미만 way 49개 (배치 전환·역 구내 의심): 30022112(HSL,0.89), 30022129(HSL,0.67), 30022141(HSL,0.89), 309900373(HSL,0.75), 311725686(GB2,0.75), 379994103(L1U,0.69), 379994106(L1U,0.71), 379994111(L1U,0.72), 405054042(L1U,0.83), 405599661(GU,0.67), 405599663(GU,0.5), 405599668(GU,0.5), 405794205(GU,0.5), 405794217(GU,0.75), 405845150(GU,0.74)
+
+[역별 서울 기점 거리·승강장 선로] (하=하행선, 상=상행선)
+       역  서울기점_km  기준선_이격_m  최근접본선_m  좌표경고                        승강장_선로
+      행신  -15.093      12.5     12.5 False                       GU상,GU하
+      강매  -14.175      15.0      5.8 False                       GU상,GU하
+   한국항공대  -11.717       7.4      8.2 False                       GU상,GU하
+      수색   -8.286      12.3      9.0 False                       GU상,GU하
+디지털미디어시티   -7.760       9.5     39.2 False                       GU상,GU하
+      가좌   -6.093       1.6     17.8 False                       GU상,GU하
+      서울   -0.086      24.5     89.6 False                           GU상
+      남영    1.469      17.9      7.3 False                     GB2상,GB2하
+      용산    2.836      46.3     25.3 False      GB1하,GB2상,GB2하,GB3상,GB3하
+     노량진    5.549      19.6     37.0 False      GB1하,GB2상,GB2하,GB3상,GB3하
+      대방    6.958      25.2     23.6 False           GB2상,GB2하,GB3상,GB3하
+      신길    7.772      13.5      8.1 False      GB1상,GB2상,GB2하,GB3상,GB3하
+     영등포    8.853      22.7     21.8 False GB1상,GB1하,GB2상,GB2하,GB3상,GB3하
+     신도림   10.416      26.0      8.7 False           GB2상,GB2하,GB3상,GB3하
+      구로   11.393      32.2     18.8 False           GB2상,GB2하,GB3상,GB3하
+ 가산디지털단지   13.912       2.7     84.2 False                     GB2상,GB2하
+      독산   15.733       2.2     97.6 False                     GB2상,GB2하
+    금천구청   16.933       0.7     72.7 False           GB1상,GB1하,GB2상,GB2하
+      석수   19.341       1.6     13.5 False           GB1상,GB1하,GB2상,GB2하
+      관악   21.279       2.0      5.2 False           GB1상,GB1하,GB2상,GB2하
+      안양   23.527       1.3     22.6 False           GB1상,GB1하,GB2상,GB2하
+      명학   25.786       2.6     58.6 False           GB1상,GB1하,GB2상,GB2하
+      금정   27.307       2.0     91.0 False                              
+      군포   29.461       2.0     16.2 False                              
+      당정   30.582       2.1     90.0 False                          GB2상
+      의왕   33.063       1.7     40.1 False                              
+    성균관대   36.475       2.4     83.1 False           GB1상,GB1하,GB2상,GB2하
+      화서   39.031       8.5     76.3 False                     GB2상,GB2하
+      수원   41.231       3.0     33.1 False           GB1상,GB1하,GB2상,GB2하
+      세류   43.933       3.5     99.7 False                     GB2상,GB2하
+      병점   48.398       2.2     60.1 False                     GB2상,GB2하
+      세마   50.730       2.8      2.3 False                     GB2상,GB2하
+     오산대   53.460       2.2     65.7 False                     GB2상,GB2하
+      오산   56.124       2.2     25.5 False           GB1상,GB1하,GB2상,GB2하
+      진위   60.075       2.0     75.8 False                          GB2하
+      송탄   64.002       3.1     28.1 False                     GB2상,GB2하
+     서정리   66.030       1.5     25.1 False           GB1상,GB1하,GB2상,GB2하
+    평택지제   70.877       1.8     65.4 False                     GB2상,GB2하
+      평택   74.365       1.2     79.0 False                GB1상,GB2상,GB2하
+      성환   83.801       2.4      4.0 False           GB1상,GB1하,GB2상,GB2하
+      직산   89.065       2.0     70.7 False           GB1상,GB1하,GB2상,GB2하
+      두정   93.243       1.4    101.4 False                              
+      천안   95.810      60.8     60.8 False                          GB1상
+    홍대입구   -4.433     541.9    542.0  True                              
+     서강대   -4.002     797.3    797.5  True                              
+      신촌   -3.350       6.4     49.0 False                           GU상
+  서울(지하)   -0.253     165.4     13.9 False                          L1U상
+      공덕    1.093    1782.1   1779.0  True                              
+   효창공원앞    1.604     868.2    864.0  True                              
+      광명   21.601       NaN      7.1 False                              
+     서동탄   50.199    1065.1   1060.4  True                              
+      아산   95.810    4322.7     55.1 False                              
+    온양온천   95.810   13214.7   9108.0  True                              
+    천안아산   97.130       NaN    229.7  True                              
+
+[건넘선 128개]
+     근처역  역까지_m  서울기점_km       연결A      연결B  길이_m   service
+   한국항공대    192  -11.909       GU하      GU상    66 crossover
+   한국항공대     98  -11.814       GU상      GU하    67 crossover
+   한국항공대    475  -11.241       GU하      GU상    66 crossover
+   한국항공대    526  -11.191       GU상      GU하    65 crossover
+      수색   1088   -9.377       GU하      GU상    78 crossover
+      수색    973   -9.261        GU      GU상    73 crossover
+      수색    825   -9.112        GU      GU상    67 crossover
+      수색    196   -8.481       GU하      GU상    75 crossover
+디지털미디어시티    134   -7.894       GU하      GU상    85 crossover
+디지털미디어시티    127   -7.886       GU하      GU상    84 crossover
+디지털미디어시티    156   -7.604       GU상      GU하    36 crossover
+디지털미디어시티    320   -7.440       GU상      GU하    95    siding
+디지털미디어시티    488   -7.272       GU상      GU하    58 crossover
+      신촌    544   -3.894       GU하      GU상    92 crossover
+  서울(지하)    546   -0.793       GU하      GU상    26 crossover
+  서울(지하)    327   -0.571       GU상      GU하   117    siding
+  서울(지하)    189   -0.400    GU/GU하      GU하    63    siding
+      서울    663    0.586 GB2하/L1U하 GB2/GB2상    79 crossover
+      남영    587    0.882      GB1상     GB3상    80 crossover
+      남영    514    0.955      GB1상     GB3상    53 crossover
+      남영    405    1.873      GB3하     GB1상    61 crossover
+      용산    444    2.392      GB2상     GB1하    93 crossover
+      용산    168    2.669      GB2상     GB2하    45 crossover
+      용산    420    3.259      GB3상     GB2하    44 crossover
+      용산    572    3.408      GB3상     GB3하    67 crossover
+      용산    631    3.469      GB1상     GB1하    52 crossover
+      용산    968    3.808      GB3상     GB3하    39 crossover
+     노량진    258    5.295      GB3상     GB3하   118 crossover
+     노량진    227    5.775      GB1하     GB1상    42 crossover
+     노량진    248    5.798      GB3하     GB3상    65 crossover
+      신길    353    8.124      GB3하     GB3상    52 crossover
+      신길    356    8.124      GB2하     GB2상    50 crossover
+      신길    412    8.184      GB1상     GB3하    43 crossover
+      신길    413    8.184      GB3상     GB2하    43 crossover
+      신길    470    8.244      GB1하     GB1상    59 crossover
+      신길    478    8.251      GB3하     GB3상    44 crossover
+     영등포    650    9.504      GB3상     GB3하    59 crossover
+     영등포    674    9.528      GB1하     GB1상    52 crossover
+     영등포    674    9.528      GB1하     GB1상    51 crossover
+     영등포    772    9.625      GB3하     GB1상    60 crossover
+     신도림    753    9.664      GB2하     GB3상    48 crossover
+     신도림    698    9.720      GB2상     GB2하    47 crossover
+     신도림    344   10.757      GB2상     GB2하    58 crossover
+     신도림    402   10.815      GB3상     GB2하    46 crossover
+      구로    242   11.154      GB3상     GB3하    67 crossover
+ 가산디지털단지   1138   12.765      GB1상     GB2상    76 crossover
+ 가산디지털단지    983   12.920      GB1상     GB1하    49 crossover
+      독산    536   16.268      GB2상     GB1상    93 crossover
+      독산    536   16.268      GB2상     GB1상    92 crossover
+    금천구청    600   16.333      GB1하     GB1상    55 crossover
+    금천구청    387   16.546      GB1하     GB2하    76 crossover
+    금천구청    274   17.206      GB2하     GB1하   177 crossover
+    금천구청    336   17.269      GB2상     GB1상   111 crossover
+    금천구청    420   17.353      GB1상     GB1하    59 crossover
+    금천구청    492   17.425      GB1상     GB2상   156 crossover
+    금천구청    798   17.731      GB2하     GB1하    39 crossover
+    금천구청    952   17.885      GB1하     GB2하    53 crossover
+      안양    660   22.867      GB1하     GB1상    34 crossover
+      안양    556   22.971      GB2상     GB1상    42 crossover
+      안양    533   22.994      GB1하     GB2하    45 crossover
+      안양    270   23.797      GB1상     GB2상    32 crossover
+      안양    303   23.830      GB2하     GB1하    31 crossover
+      안양    402   23.930      GB1상     GB1하    28 crossover
+      군포    458   29.003      GB1하     GB2하    44 crossover
+      군포    457   29.004      GB1상     GB2상    45 crossover
+      군포    288   29.748      GB1하     GB2하    57 crossover
+      군포    345   29.806      GB2상     GB1상    67 crossover
+      당정    427   30.155      GB1상     GB1하    47 crossover
+      의왕    972   34.048      GB1상     GB2상    58 crossover
+      의왕   1108   34.191      GB1상     GB1하    57 crossover
+      의왕   1175   34.260      GB2하     GB1하    68 crossover
+      수원    954   40.277      GB1하     GB1상    44 crossover
+      수원    919   40.312      GB1하     GB2하    51 crossover
+      수원    878   40.354      GB1상     GB2상    53 crossover
+      수원    719   40.512      GB1하     GB1상    63 crossover
+      수원    687   40.544      GB1하     GB2하    46 crossover
+      수원    655   40.577      GB2상     GB1상    65 crossover
+      수원    605   41.836      GB1하     GB2하    47 crossover
+      수원    642   41.874      GB1상     GB2상    51 crossover
+      수원    921   42.152      GB2상     GB1상    46 crossover
+      수원    936   42.167      GB2하     GB1하    41 crossover
+      세류    465   43.468      GB2상     GB1상    74 crossover
+      세류    390   43.543      GB1하     GB2하    75 crossover
+      세류    350   43.582      GB2하     GB1하    67 crossover
+      세류    350   43.583      GB2상     GB1상    66 crossover
+      세류    522   44.455      GB2상     GB1상    56 crossover
+      세류    524   44.457      GB2하     GB1하    59 crossover
+      세류    872   44.804      GB2상     GB1상    57 crossover
+      세류    994   44.927      GB1상     GB1하    51 crossover
+      병점    767   47.632      GB2하     GB1하    64 crossover
+      병점    653   47.746      GB1하     GB1상    68 crossover
+      병점    615   47.784      GB2상     GB1상    61 crossover
+      병점    607   47.791      GB1하     GB2하    53 crossover
+      병점    437   48.836      GB1상     GB2상    52 crossover
+      병점    488   48.887      GB2하     GB1하    57 crossover
+      병점    578   48.976      GB1상     GB1하    46 crossover
+      오산    558   56.682      GB1하     GB2하    94 crossover
+      오산    652   56.776      GB2상     GB1상    92 crossover
+      오산    669   56.793      GB1하     GB2하    81 crossover
+      오산    670   56.794      GB1상     GB2상    84 crossover
+      오산    772   56.896      GB1하     GB1상    66 crossover
+      오산    816   56.940      GB2상     GB1상    95 crossover
+     서정리    514   65.516      GB2하     GB1하    70 crossover
+     서정리    446   65.583      GB1상     GB1하    68 crossover
+     서정리    425   65.605      GB2상     GB1상    91 crossover
+     서정리    425   65.605      GB2하     GB1하    73 crossover
+      평택    635   74.999      GB1상     GB2상    82    siding
+      평택    726   75.090      GB1하     GB1상    67    siding
+      평택    804   75.169      GB1상     GB1하    65    siding
+      평택    958   75.323      GB1하     GB2하    77    siding
+      평택    959   75.323      GB1상     GB2상    76    siding
+      성환    417   83.385      GB2하     GB1하   101    siding
+      성환    317   83.485      GB1상     GB2상   100    siding
+      성환    540   84.341      GB2상     GB1상   109    siding
+      성환    541   84.342      GB2하     GB1하   109    siding
+      성환    559   84.360      GB1상     GB2상    98    siding
+      성환    657   84.459      GB2하     GB1하    98    siding
+      성환    848   84.649      GB1상     GB2상   118    siding
+      직산    337   89.402      GB2하     GB1하   158    siding
+      직산    337   89.403      GB2상     GB1상   159    siding
+      직산    421   89.487      GB1상     GB1하    68    siding
+      두정    929   92.313      GB1하     GB1상    96 crossover
+      두정    855   92.388      GB1하     GB2하    76    siding
+      두정    686   92.557 GB2상/GB2하     GB1상    93 crossover
+    천안아산   2013   95.810      HSL하     HSL상    91 crossover
+    천안아산   1744   95.810      HSL하     HSL상    97 crossover
+      아산   1053   95.810      HSL하     HSL상    91 crossover
+      아산    844   95.810      HSL상     HSL하   112 crossover
