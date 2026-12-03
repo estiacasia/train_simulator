@@ -18,5 +18,8 @@ data/raw/osm/tiles/
 data/processed/imagery_checks/*.png
 data/**/*.db-shm
 data/**/*.db-wal
+# 서버 수집기가 직접 쓰는 파일과 같은 이름 → 서버 git pull 시 덮어쓰기·경로 혼선 방지를 위해 항상 제외
+data/**/korail_gis_realtime.db
+data/**/collector.log
 .env
 .idea/
