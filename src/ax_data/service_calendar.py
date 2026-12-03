@@ -19,17 +19,51 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
+import tomllib
+from pathlib import Path
 
+import holidays
 import pandas as pd
 
 WEEKDAYS = "월화수목금토일"
 ALL_DAYS = WEEKDAYS
 
-# 수집 기간(2026-12 ~ 2027-01) 공휴일. 기간이 늘어나면 추가할 것.
-KR_HOLIDAYS = {
-    "2026-12-25",
-    "2027-01-01",
-}
+# 법정 공휴일·대체공휴일은 holidays 패키지(KR)로 자동 판정 (S-09).
+# 아래는 패키지에 없는 임시공휴일 등 수기 보충용 (config/calendar_events.toml 의 kind="holiday" 도 반영)
+KR_HOLIDAYS: set[str] = set()
+
+CALENDAR_EVENTS_TOML = Path(__file__).resolve().parents[2] / "config" / "calendar_events.toml"
+EVENT_LABELS = {"strike": "파업", "weather": "기상특보", "temporary_timetable": "임시다이아", "holiday": "임시공휴일"}
+
+
+@functools.lru_cache(maxsize=None)
+def _kr_holidays(year: int):
+    return holidays.country_holidays("KR", years=year)
+
+
+@functools.lru_cache(maxsize=1)
+def load_calendar_events() -> tuple:
+    """config/calendar_events.toml 의 [[events]] 목록 (없으면 빈 튜플)."""
+    if not CALENDAR_EVENTS_TOML.exists():
+        return ()
+    with open(CALENDAR_EVENTS_TOML, "rb") as f:
+        ev = tomllib.load(f).get("events", [])
+    for e in ev:
+        if e.get("kind") not in EVENT_LABELS:
+            raise ValueError(f"calendar_events.toml: 알 수 없는 kind '{e.get('kind')}'")
+    return tuple(ev)
+
+
+def events_on(date) -> list[str]:
+    """해당 운행일에 걸친 이벤트 kind 목록."""
+    d = pd.Timestamp(date).strftime("%Y-%m-%d")
+    return [e["kind"] for e in load_calendar_events() if str(e["start"]) <= d <= str(e["end"])]
+
+
+def event_label(date) -> str:
+    """운행이벤트 라벨(예: '파업', '파업,기상특보'). 등록된 이벤트가 없으면 빈 문자열."""
+    return ",".join(dict.fromkeys(EVENT_LABELS[k] for k in events_on(date)))
 
 # '요일준용' 열차의 공휴일 판정: 'weekday' = 달력 요일 그대로, 'sunday' = 일요일로 간주
 HOLIDAY_FALLBACK = "weekday"
@@ -99,7 +133,9 @@ def apply_saturday_override(df: pd.DataFrame) -> pd.DataFrame:
 # 달력 판정
 # ==============================================================================
 def is_holiday(date) -> bool:
-    return pd.Timestamp(date).strftime("%Y-%m-%d") in KR_HOLIDAYS
+    ts = pd.Timestamp(date)
+    d = ts.strftime("%Y-%m-%d")
+    return ts.date() in _kr_holidays(ts.year) or d in KR_HOLIDAYS or "holiday" in events_on(d)
 
 
 def weekday_char(date) -> str:

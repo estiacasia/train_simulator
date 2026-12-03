@@ -1,0 +1,21 @@
+# 운행 이벤트 달력 — 파업·기상특보·임시 다이아·임시공휴일 기간 (분석·KPI 분리용, R-09)
+#
+# 형식
+#   [[events]]
+#   kind = "strike" | "weather" | "temporary_timetable" | "holiday"
+#   start = "YYYY-MM-DD"        # 운행일(service_date) 기준, 시작일 포함
+#   end = "YYYY-MM-DD"          # 종료일 포함
+#   description = "..."
+#   source = "..."              # 근거 (보도자료·공지 URL 등)
+#
+# - kind = "holiday" 는 법정 공휴일 외 임시공휴일 (법정 공휴일은 holidays 패키지가 자동 판정)
+# - 정제본·지연 이벤트의 `운행이벤트` 컬럼에 표시됨. 등록되지 않은 날은 빈 값(= 정상 운행 확정이 아님)
+# - 2026-12 철도파업: 시작·종료일 확정 후 등록 예정 (사용자가 종료 후 기간 전달)
+#
+# 예시:
+# [[events]]
+# kind = "strike"
+# start = "2026-12-01"
+# end = "2026-12-10"
+# description = "철도노조 파업"
+# source = ""

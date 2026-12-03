@@ -35,7 +35,7 @@ from ax_data.clean_realtime import (
     normalize_train_no,
     save,
 )
-from ax_data.service_calendar import DAY_COLS, active_schedule
+from ax_data.service_calendar import DAY_COLS, active_schedule, event_label
 from ax_data.merge_master_schedule import (
     PROCESSED_DATA_DIR,
     TARGET_STATIONS,
@@ -49,7 +49,14 @@ OUT_EV_SUBWAY = PROCESSED_DATA_DIR / "delay_events_subway"
 
 SUBWAY_LINES = {"1호선", "경의중앙선"}
 BRACKET_MAX_GAP_SEC = 300
-OUTLIER_ABS_MIN = 60  # |지연| > 60분은 열차번호 재사용/오매칭 의심으로 플래그
+# 이상치 분리 (D-05, R-09) [가정]
+#   오매칭의심: 15분 넘게 이른 도착(EARLY_LIMIT_MIN) 또는 같은 열차-운행일의 다른 역 지연 중앙값과 30분 넘게 동떨어짐
+#              (ISOLATED_JUMP_MIN) 또는 역 순서상 관측 시각이 5분 넘게 거꾸로 감(지하철) → 지연 통계 제외(is_outlier)
+#   대지연: 60분 초과(LARGE_DELAY_MIN)이지만 앞뒤 역과 일관 → 실제 대지연으로 보고 통계 포함
+EARLY_LIMIT_MIN = -15
+ISOLATED_JUMP_MIN = 30
+LARGE_DELAY_MIN = 60
+REVERSAL_LIMIT_S = 300
 
 # 지연 단계 (분) — 시각화 색상 단계와 공유. 가정값이므로 필요 시 조정.
 DELAY_BANDS = [(-np.inf, 3, "정시"), (3, 10, "경미"), (10, np.inf, "심각")]
@@ -92,6 +99,20 @@ def active_master(m: pd.DataFrame, dates) -> pd.DataFrame:
     return am.drop_duplicates(key, keep="first")
 
 
+def classify_outliers(df: pd.DataFrame, delay_col: str, group_cols: list[str],
+                      reversal: pd.Series | None = None) -> pd.Series:
+    """'' / '오매칭의심' / '대지연' 라벨."""
+    d = df[delay_col]
+    med = df.groupby(group_cols)[delay_col].transform("median")
+    suspect = (d < EARLY_LIMIT_MIN) | ((d - med).abs() > ISOLATED_JUMP_MIN)
+    if reversal is not None:
+        suspect |= reversal.fillna(False)
+    out = pd.Series("", index=df.index, dtype="object")
+    out[(d > LARGE_DELAY_MIN) & ~suspect] = "대지연"
+    out[suspect & d.notna()] = "오매칭의심"
+    return out
+
+
 def plan_datetime(service_date: pd.Series, sec: pd.Series) -> pd.Series:
     """운행일 + 계획초 → datetime. 운행일 경계(03시) 이전 시각은 익일로 이월."""
     sec = sec.astype(float)
@@ -126,9 +147,11 @@ def build_korail_events(m: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     train_keys = set(zip(mk["service_date"], mk["노선군"], mk["열차번호_norm"]))
     k["_tkey"] = list(zip(k["service_date"], k["노선군"], k["trn_no_norm"]))
     k["in_master"] = k["_tkey"].isin(train_keys)
+    if "is_preparing" not in k:
+        k["is_preparing"] = False
 
-    # 제외 열차 분류 (C / D)
-    ex = k[~k["in_master"]]
+    # 제외 열차 분류 (C / D) — '운행 준비중' 행은 분류 대상에서 제외
+    ex = k[~k["in_master"] & ~k["is_preparing"]]
     seen_target = ex.groupby(["service_date", "trn_no"])["now_stn_std"].agg(lambda s: s.isin(TARGET_STATIONS).any())
     excluded = (
         ex.groupby(["service_date", "trn_no", "trn_case"])
@@ -145,7 +168,10 @@ def build_korail_events(m: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     g = k.groupby(["service_date", "trn_no"], sort=False)
     k["prev_stn"] = g["now_stn_std"].shift()
     k["prev_kst"] = g["collected_kst"].shift()
+    k["prev_preparing"] = g["is_preparing"].shift().fillna(False).astype(bool)
+    # 준비중 행은 역명이 비어 있어 이벤트가 되지 않음. 그 직후 첫 이동 관측은 직전 준비중 스냅샷이 브래킷 시작점 (R-05)
     ev = k[k["now_stn_std"].notna() & (k["now_stn_std"] != k["prev_stn"])].copy()
+    ev["bracket_from_preparing"] = ev["prev_preparing"]
 
     gap = (ev["collected_kst"] - ev["prev_kst"]).dt.total_seconds()
     ev["snapshot_gap_sec"] = gap
@@ -171,15 +197,16 @@ def build_korail_events(m: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     ev["reported_delay_min"] = ev["delay"]
     ev["delay_valid"] = ev["delay"].notna()
     ev["delay_band"] = delay_band(ev["reported_delay_min"])
-    ref = ev["est_delay_dep_min"].fillna(ev["est_delay_arr_min"])
-    ev["is_outlier"] = ref.abs() > OUTLIER_ABS_MIN
+    ev["_ref_delay"] = ev["est_delay_dep_min"].fillna(ev["est_delay_arr_min"])
+    ev["outlier_type"] = classify_outliers(ev, "_ref_delay", ["service_date", "trn_no"])
+    ev["is_outlier"] = ev["outlier_type"] == "오매칭의심"
 
     cols = [
         "service_date", "요일구분", "노선군", "trn_no", "trn_no_norm", "운행요일", "up_dn", "상하행", "시트명",
         "now_stn_std", "정차구분", "구간분류", "도착시각", "출발또는통과시각",
-        "collected_kst", "prev_kst", "snapshot_gap_sec", "obs_quality", "est_event_kst",
+        "운행이벤트", "collected_kst", "prev_kst", "snapshot_gap_sec", "obs_quality", "bracket_from_preparing", "est_event_kst",
         "plan_arr_kst", "plan_dep_kst", "est_delay_arr_min", "est_delay_dep_min",
-        "reported_delay_min", "unif_delay", "delay_valid", "delay_band", "is_outlier",
+        "reported_delay_min", "unif_delay", "delay_valid", "delay_band", "outlier_type", "is_outlier",
         "lat", "lon", "bearing",
     ]
     ev = ev[cols].rename(columns={"now_stn_std": "표준역명"}).sort_values(["service_date", "trn_no", "est_event_kst"])
@@ -244,18 +271,26 @@ def build_subway_events(m: pd.DataFrame) -> pd.DataFrame:
     wide["dep_delay_min"] = wide["delay_min_출발"]
     wide["delay_min"] = wide["arr_delay_min"].fillna(wide["dep_delay_min"])
     wide["delay_band"] = delay_band(wide["delay_min"])
-    wide["is_outlier"] = wide["delay_min"].abs() > OUTLIER_ABS_MIN
 
     meta = ev.drop_duplicates(["service_date", "노선군", "train_no_norm", "표준역명"])[
         ["service_date", "노선군", "train_no_norm", "표준역명", "train_no", "updn_line", "statn_tnm",
          "is_gwangmyeong_shuttle", "시트명", "상하행", "정차구분", "구간분류", "도착시각", "출발또는통과시각"]
     ]
     wide = wide.merge(meta, on=["service_date", "노선군", "train_no_norm", "표준역명"], how="left")
+    # 역 순서 역행: 계획 시각 순으로 정렬했을 때 관측 시각이 직전 역보다 5분 넘게 이른 경우
+    obs = wide["recptn_dt_도착"].fillna(wide["recptn_dt_진입"]).fillna(wide["recptn_dt_출발"])
+    plan_s = wide["출발또는통과시각"].fillna(wide["도착시각"]).map(lambda v: time_to_sec(v) if isinstance(v, str) else None)
+    order = wide.assign(_obs=obs, _plan=plan_s).sort_values(["service_date", "노선군", "train_no_norm", "_plan"])
+    back = order.groupby(["service_date", "노선군", "train_no_norm"])["_obs"].diff().dt.total_seconds() < -REVERSAL_LIMIT_S
+    wide["outlier_type"] = classify_outliers(wide, "delay_min", ["service_date", "노선군", "train_no_norm"],
+                                             reversal=back.reindex(wide.index))
+    wide["is_outlier"] = wide["outlier_type"] == "오매칭의심"
+    wide["운행이벤트"] = wide["service_date"].map(lambda d: event_label(d))
     cols = [
         "service_date", "요일구분", "노선군", "train_no", "train_no_norm", "updn_line", "상하행", "시트명",
         "표준역명", "정차구분", "구간분류", "statn_tnm", "is_gwangmyeong_shuttle", "도착시각", "출발또는통과시각",
         "recptn_dt_진입", "recptn_dt_도착", "recptn_dt_출발", "arr_delay_min", "dep_delay_min",
-        "delay_min", "delay_band", "is_outlier",
+        "delay_min", "delay_band", "outlier_type", "is_outlier", "운행이벤트",
     ]
     wide = wide[cols].sort_values(["service_date", "노선군", "train_no_norm", "recptn_dt_도착"])
     return wide.reset_index(drop=True)
@@ -286,7 +321,8 @@ def main() -> None:
     print(excluded.groupby(["사유", "trn_case"]).agg(열차=("trn_no", "size"), 행=("행수", "sum")).to_string())
     print(f"\n역 이벤트 {len(ek):,}건 | 열차 {ek['trn_no'].nunique()} | "
           f"관측품질 {ek['obs_quality'].value_counts().to_dict()} | delay NULL 제외 {(~ek['delay_valid']).sum()} | "
-          f"이상치 {ek['is_outlier'].sum()}")
+          f"이상치 {ek['outlier_type'].value_counts().drop('', errors='ignore').to_dict()} | "
+          f"준비중 브래킷 {int(ek['bracket_from_preparing'].sum())}건")
     ok = ek[ek["delay_valid"] & (ek["obs_quality"] == "bracketed") & ~ek["is_outlier"]]
     print("\n[추정 지연 vs 공식 delay 정합성 — bracketed 이벤트]")
     for c in ("est_delay_dep_min", "est_delay_arr_min"):
@@ -299,7 +335,7 @@ def main() -> None:
 
     print("\n" + "=" * 78)
     print(f"[지하철] 역 이벤트 {len(es):,}건 | 열차 {es.groupby('노선군')['train_no_norm'].nunique().to_dict()} | "
-          f"이상치 {es['is_outlier'].sum()}")
+          f"이상치 {es['outlier_type'].value_counts().drop('', errors='ignore').to_dict()}")
     print("\n[노선별 지연 (분, recptn_dt 기준)]")
     print(describe(es[~es["is_outlier"]], ["노선군"], "delay_min").to_string())
     print("\n[1호선 병목 코어 역별 도착 지연]")

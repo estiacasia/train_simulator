@@ -193,12 +193,49 @@ def init_db(db_path: Path | str) -> sqlite3.Connection:
         ON subway_positions (in_target_corridor, collected_kst)
     """)
 
+    # 3) API 호출 로그 (2026-12-03): 빈 응답·HTTP 오류·예외를 포함한 실제 호출 수 집계용
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS api_call_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            called_kst TEXT NOT NULL,
+            collected_kst TEXT,
+            api TEXT NOT NULL,          -- 'subway' | 'korail'
+            target TEXT,                -- 지하철 노선명 등
+            http_status INTEGER,        -- 응답 없음(예외)이면 NULL
+            result_code TEXT,           -- INFO-000 / INFO-200 / 오류 코드 / EXCEPTION
+            n_rows INTEGER,             -- 적재 행 수
+            error TEXT
+        )
+    """)
+    cur.execute("""
+        CREATE INDEX IF NOT EXISTS idx_api_call_time
+        ON api_call_log (api, called_kst)
+    """)
+
     conn.commit()
     return conn
 
 
+def log_api_call(conn: sqlite3.Connection, api: str, collected_kst: str, target: str | None = None,
+                 http_status: int | None = None, result_code: str | None = None,
+                 n_rows: int | None = None, error: str | None = None) -> None:
+    """API 호출 1건 기록. 로그 실패가 수집을 멈추지 않도록 예외는 경고만 남김."""
+    try:
+        conn.execute(
+            "INSERT INTO api_call_log (called_kst, collected_kst, api, target, http_status, result_code, n_rows, error) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), collected_kst, api, target,
+             http_status, result_code, n_rows, (error or "")[:300] or None),
+        )
+        conn.commit()
+    except Exception as e:  # noqa: BLE001
+        logging.warning(f"[로그] api_call_log 기록 실패: {e}")
+
+
 def get_today_subway_api_calls(conn: sqlite3.Connection, today_str: str) -> int:
-    """오늘(KST) DB에 적재된 (collected_kst, subway_nm) 고유 배치 수를 조회하여 누적 API 호출 수 추정."""
+    """오늘(KST) 지하철 API 누적 호출 수.
+    api_call_log 건수(빈 응답·오류 포함, 정확)와 적재된 (collected_kst, subway_nm) 배치 수(기존 방식, 과소 가능) 중 큰 값.
+    배포 당일 로그 도입 이전 호출까지 보수적으로 반영하기 위함."""
     cur = conn.cursor()
     cur.execute(
         """
@@ -209,7 +246,13 @@ def get_today_subway_api_calls(conn: sqlite3.Connection, today_str: str) -> int:
         (f"{today_str}%",),
     )
     row = cur.fetchone()
-    return int(row[0]) if row and row[0] is not None else 0
+    legacy = int(row[0]) if row and row[0] is not None else 0
+    try:
+        cur.execute("SELECT COUNT(*) FROM api_call_log WHERE api = 'subway' AND called_kst LIKE ?", (f"{today_str}%",))
+        logged = int(cur.fetchone()[0] or 0)
+    except sqlite3.OperationalError:
+        logged = 0
+    return max(legacy, logged)
 
 
 # ==============================================================================
@@ -377,12 +420,15 @@ def collect_subway_once(
             f"http://swopenAPI.seoul.go.kr/api/subway/"
             f"{SEOUL_SUBWAY_API_KEY}/json/realtimePosition/0/{SUBWAY_END_INDEX}/{quote(line_name)}"
         )
+        status = None
+        daily_tracker["calls"] += 1   # 요청 직전 집계: 타임아웃 등 예외 호출도 서버 한도에 포함될 수 있음 (보수적)
         try:
             resp = session.get(url, timeout=10)
-            daily_tracker["calls"] += 1
+            status = resp.status_code
 
             if resp.status_code != 200:
                 logging.warning(f"[지하철-{line_name}] HTTP {resp.status_code}")
+                log_api_call(conn, "subway", collected_kst, line_name, status, f"HTTP-{status}")
                 continue
 
             data = resp.json()
@@ -391,18 +437,22 @@ def collect_subway_once(
 
             if code == "INFO-200":
                 summary_parts.append(f"{line_name} 0대(운행없음)")
+                log_api_call(conn, "subway", collected_kst, line_name, status, code, 0)
                 continue
             if code != "INFO-000":
                 msg = err.get("message") or data.get("message")
                 logging.warning(f"[지하철-{line_name}] API 오류: {code} ({msg})")
+                log_api_call(conn, "subway", collected_kst, line_name, status, str(code), error=str(msg))
                 continue
 
             items = data.get("realtimePositionList", [])
             tot, corr = parse_and_insert_subway(conn, items, collected_kst)
             summary_parts.append(f"{line_name} {tot}대(타깃 {corr}대)")
+            log_api_call(conn, "subway", collected_kst, line_name, status, code, tot)
 
         except Exception as e:
             logging.error(f"[지하철-{line_name}] 요청/파싱 오류: {e}")
+            log_api_call(conn, "subway", collected_kst, line_name, status, "EXCEPTION", error=str(e))
 
     if summary_parts:
         logging.info(
@@ -450,6 +500,7 @@ def run_collector():
                 if resp.status_code == 200:
                     data = resp.json()
                     total_cnt, corridor_cnt = parse_and_insert_korail(conn, data, cycle_kst)
+                    log_api_call(conn, "korail", cycle_kst, None, 200, "OK", total_cnt)
                     elapsed = round(time.time() - t0, 2)
                     logging.info(
                         f"[코레일] 적재 완료 | 전국 {total_cnt}대 (타깃 구간 {corridor_cnt}대) | "
@@ -458,16 +509,19 @@ def run_collector():
                     korail_errors = 0
                     sleep_sec = POLL_INTERVAL_SEC + random.uniform(-JITTER_SEC, JITTER_SEC)
                 elif resp.status_code in (403, 429, 500, 502, 503, 504):
+                    log_api_call(conn, "korail", cycle_kst, None, resp.status_code, f"HTTP-{resp.status_code}")
                     korail_errors += 1
                     sleep_sec = min(1800, 300 * (2 ** (korail_errors - 1)))
                     logging.warning(
                         f"[코레일] HTTP {resp.status_code} (연속 {korail_errors}회) -> {sleep_sec}초 대기"
                     )
                 else:
+                    log_api_call(conn, "korail", cycle_kst, None, resp.status_code, f"HTTP-{resp.status_code}")
                     korail_errors += 1
                     sleep_sec = min(900, 180 * korail_errors)
                     logging.warning(f"[코레일] 예상치 못한 HTTP {resp.status_code} -> {sleep_sec}초 대기")
             except Exception as e:
+                log_api_call(conn, "korail", cycle_kst, None, None, "EXCEPTION", error=str(e))
                 korail_errors += 1
                 sleep_sec = min(900, 120 * korail_errors)
                 logging.error(f"[코레일] 요청/파싱 오류: {e} -> {sleep_sec}초 대기")

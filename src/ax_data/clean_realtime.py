@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ax_data.service_calendar import day_label, is_holiday, weekday_char
+from ax_data.service_calendar import day_label, event_label, is_holiday, weekday_char
 from ax_data.merge_master_schedule import (
     PROCESSED_DATA_DIR,
     REALTIME_DATA_DIR,
@@ -83,6 +83,7 @@ def add_service_day(df: pd.DataFrame, ts_col: str = "collected_kst") -> pd.DataF
     df["요일"] = df["service_date"].map({d: weekday_char(d) for d in days})
     df["공휴일"] = df["service_date"].map({d: is_holiday(d) for d in days})
     df["요일구분"] = df["service_date"].map({d: day_label(d) for d in days})  # 평일/토요일/휴일 (참고용)
+    df["운행이벤트"] = df["service_date"].map({d: event_label(d) for d in days})  # config/calendar_events.toml (R-09)
     return df
 
 
@@ -98,7 +99,6 @@ KORAIL_SQL = """
 SELECT *
 FROM train_positions
 WHERE in_target_corridor = 1
-  AND COALESCE(now_stn, '') <> '운행 준비중'
 ORDER BY collected_kst, trn_no
 """
 
@@ -117,14 +117,18 @@ def clean_korail(conn: sqlite3.Connection) -> tuple[pd.DataFrame, dict]:
         df[c] = pd.to_numeric(df[c], errors="coerce")
 
     df["trn_no_norm"] = df["trn_no"].map(normalize_train_no)
+    # '운행 준비중' 행은 보존하되 역명은 비움 → 지연 통계·역 이벤트에서 제외, 시발역 출발 시각 브래킷에만 사용 (R-05)
+    df["is_preparing"] = df["now_stn"].fillna("").str.strip().eq("운행 준비중")
     df["now_stn_std"] = df["now_stn"].map(lambda v: normalize_station_name(v) or None)
+    df.loc[df["is_preparing"], "now_stn_std"] = None
     df["next_stn_std"] = df["next_stn"].map(clean_next_stn)
 
     stats = {
         "전체 행": total,
         "타깃구간 행": corridor,
-        "운행 준비중 제외 후": len(df),
-        "delay NULL 잔존": int(df["delay"].isna().sum()),
+        "운행 준비중(보존·플래그)": int(df["is_preparing"].sum()),
+        "운행 중 행": int((~df["is_preparing"]).sum()),
+        "운행 중 delay NULL": int((~df["is_preparing"] & df["delay"].isna()).sum()),
         "고유 열차": df["trn_no"].nunique(),
     }
     return df, stats

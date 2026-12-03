@@ -191,6 +191,8 @@ def validate_subway(m: pd.DataFrame, s: pd.DataFrame, m_full: pd.DataFrame) -> d
 def main() -> None:
     m = load_master()
     k = pd.read_parquet(OUT_KORAIL.with_suffix(".parquet"))
+    if "is_preparing" in k:
+        k = k[~k["is_preparing"]]                     # '운행 준비중' 행은 매칭률 검증에서 제외 (R-05)
     s = pd.read_parquet(OUT_SUBWAY.with_suffix(".parquet"))
 
     print(f"마스터: {len(m):,}행 | 코레일 정제본: {len(k):,}행 | 지하철 정제본: {len(s):,}행")

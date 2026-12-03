@@ -29,6 +29,7 @@
 ax-data/
 ├── config/
 │   ├── track_assignment_rules.csv     # 계통코드 × 구간 → 선로코드 규칙 (시뮬레이터 Router 단일 원천, 근거·확신도·가정ID)
+│   ├── calendar_events.toml           # 운행 이벤트 달력 (파업·기상특보·임시다이아·임시공휴일 기간, 운행이벤트 컬럼 원천)
 │   ├── sim_params.toml                # 시뮬레이터 파라미터 (블록·시격·역 용량·우선순위·회복운전·속도·분기점·KPI 정시 기준)
 │   └── scenarios/                     # What-If 시나리오 TOML (delays·schedule_shifts·overtakes·route_rules·params_override)
 ├── data/                              # (Git 추적 제외)
@@ -77,7 +78,7 @@ ax-data/
 │       ├── __init__.py
 │       ├── collect_korail_gis.py      # 코레일 GIS + 서울 지하철 실시간 수집기 (OCI 서버 가동)
 │       ├── merge_master_schedule.py   # 정적 시간표 통합 → 마스터 스케줄 생성
-│       ├── service_calendar.py        # 운행요일·공휴일 판정 (runs_on, KR_HOLIDAYS)
+│       ├── service_calendar.py        # 운행요일·공휴일(holidays 패키지)·운행 이벤트 판정 (runs_on, is_holiday, event_label)
 │       ├── clean_realtime.py          # 실시간 DB 정제 (읽기 전용 접속)
 │       ├── validate_join_keys.py      # 실시간 ↔ 마스터 조인 키 매칭률 검증
 │       ├── join_realtime_schedule.py  # 운행일별 조인 및 역별 지연량 산출
@@ -93,8 +94,8 @@ ax-data/
   - 특정 날짜의 유효 행은 반드시 `service_calendar.runs_on(master, date)`로 거를 것 (`요일구분` 컬럼은 폐지됨)
   - 같은 날 `(노선군, 열차번호, 표준역명)`은 유일 (생성 시 점검)
   - 노선군: 1호선, 경의중앙선, 고속열차(KTX/KTX-산천/KTX-이음/KTX-청룡), 일반열차(ITX-새마을/ITX-마음/ITX-청춘/무궁화/새마을), 화물열차
-- **정제 실시간**: 원본 컬럼 + `service_date`(03시 이전은 전일), `요일`, `공휴일`, `요일구분`(평일/토요일/휴일, 참고용), `trn_no_norm`/`train_no_norm`, `now_stn_std`·`next_stn_std`·`statn_nm_std`(표준역명)
-- **지연 이벤트**: 코레일 = 열차×역 1행 (`obs_quality`: bracketed/first_seen/gap_gt_5min, `est_delay_dep_min`, `est_delay_arr_min`, `reported_delay_min`, `delay_valid`, `delay_band`, `is_outlier`). 지하철 = 열차×역 1행 (`recptn_dt_진입/도착/출발`, `arr_delay_min`, `dep_delay_min`, `delay_min`)
+- **정제 실시간**: 원본 컬럼 + `service_date`(03시 이전은 전일), `요일`, `공휴일`, `요일구분`(평일/토요일/휴일, 참고용), `운행이벤트`(calendar_events, 빈 값 = 미등록), `trn_no_norm`/`train_no_norm`, `now_stn_std`·`next_stn_std`·`statn_nm_std`(표준역명). 코레일 정제본은 `is_preparing`(운행 준비중, 역명 비움) 행을 포함하므로 운행 분석 시 `~is_preparing`으로 거를 것
+- **지연 이벤트**: 코레일 = 열차×역 1행 (`obs_quality`: bracketed/first_seen/gap_gt_5min, `bracket_from_preparing`, `est_delay_dep_min`, `est_delay_arr_min`, `reported_delay_min`, `delay_valid`, `delay_band`, `outlier_type`(오매칭의심/대지연), `is_outlier`(=오매칭의심, 통계 제외), `운행이벤트`). 지하철 = 열차×역 1행 (`recptn_dt_진입/도착/출발`, `arr_delay_min`, `dep_delay_min`, `delay_min`, `outlier_type`, `is_outlier`, `운행이벤트`)
 - **선로 네트워크 선로코드**: `GB1` 경부1선(KTX·일반·화물, 구로 이남 급행), `GB2` 경부2선(1호선 완행, 서울 지하 직결), `GB3` 경부3선(서울~구로, 용산~구로 경인급행), `GU` 경의선, `HSL` 경부고속선, `SHL` 시흥연결선, `L1U` 서울 지하 1호선. `direction` = 하행/상행 (좌측통행 가정, T-09). 서울~구로는 선로별 배치, 구로 이남은 방향별 배치(GB2하|GB1하|GB1상|GB2상)
 - **서울기점 km**: 행신(−15.1) —경의선— 서울(0) —경부1선— 천안(95.8) 기준선 투영값 (OSM 측정, 공식 철도거리표 아님, T-10)
 - **시뮬레이션** (`uv run python -m ax_data.simulator --date YYYY-MM-DD [--scenario config/scenarios/x.toml]`): `train_events`의 `계통`(KTX_HSL/KTX_GB1/GEN/FRT/L1_GB_LOC/L1_GB_EXP/L1_GI_LOC/L1_GI_EXP/L1_SEOUL_EXP/L1_GM_SHUTTLE), `보간`(통과시각 보간 지점), `대피전환`(T-17), `plan_*`/`sim_*`, `arr_delay_min`/`dep_delay_min`. Baseline은 잔여 충돌이 있으므로(docs §7) 시나리오는 Baseline 대비 차이로 해석. KPI: 종별 정시율(`[kpi.on_time_min]`), 선로별 시격 하위10% 여유·여유 1분 미만 비율, 역×시간대 지연 증가량. 시나리오 스키마는 `simulator.load_scenario` docstring 참고
@@ -115,10 +116,11 @@ ax-data/
 2. **`subway_positions` (서울 열린데이터광장 — 1호선·경의중앙선, 07:00~22:59 KST, 일 상한 980회)**
    - 주요 컬럼: `collected_kst`, `subway_id`, `subway_nm`, `statn_id`, `statn_nm`, `train_no`, `train_no_norm`, `last_recptn_dt`, `recptn_dt`, `updn_line`, `statn_tid`, `statn_tnm`, `train_sttus`, `direct_at`, `lstcar_at`, `in_target_corridor`, `is_gwangmyeong_shuttle`
    - `train_no_norm`: 선행 `K`/`S` 및 앞자리 `0`을 제거한 정규화 열차번호 (마스터 스케줄 조인 키)
+3. **`api_call_log` (2026-12-03 추가, 서버 배포 후 적재)** — `called_kst`, `collected_kst`, `api`(subway/korail), `target`, `http_status`, `result_code`(INFO-000/INFO-200/오류/EXCEPTION), `n_rows`, `error`. 지하철 일일 호출 수 = 이 로그 건수와 적재 배치 수 중 큰 값
 
 ### 4.3 데이터 전처리 시 필수 주의사항 (실측 DB 교차검증 결과)
 - **지하철 스냅샷 중복 제거 필수:** 서울시 API 특성상 동일 `(collected_kst, subway_nm, train_no)`에 서로 다른 `recptn_dt`가 2건씩 내려오는 경우가 존재함 → 분석·조인 전 `(collected_kst, subway_nm, train_no)` 기준 **최신 `recptn_dt` 1건만 유지**할 것.
-- **코레일 `delay` 결측 처리:** `delay IS NULL` 행의 대다수는 `now_stn = '운행 준비중'` 열차이므로 실운행 지연 분석 시 제외할 것.
+- **코레일 `delay` 결측 처리:** `delay IS NULL` 행의 대다수는 `now_stn = '운행 준비중'` 열차이므로 실운행 지연 분석 시 제외할 것. 정제본은 준비중 행을 `is_preparing`으로 보존해 시발역 출발 시각 브래킷에만 사용함(R-05).
 - **새벽 수집 공백:** 약 `02:40 ~ 04:45 KST` 구간은 전국 운행 열차가 0대여서 `INSERT`가 생략되는 정상 패턴임.
 - **DB 백업 규칙:** 서버 DB가 SQLite WAL 모드이므로 단순 `scp` 금지. 반드시 서버에서 Python `sqlite3.backup()`으로 `/tmp/korail_backup.db` 스냅샷을 생성한 뒤 로컬 `data/raw/realtime/korail_gis_cloud.db`로 복사할 것.
 - **수집기 경로 전환(2026-12-03):** 수집기 기본 적재 경로가 `data/raw/realtime/`로 바뀜. 서버에 새 코드를 배포해도 새 경로에 DB가 없고 예전 위치(`data/raw/korail_gis_realtime.db`)에 있으면 예전 위치를 계속 사용함. 서버 파일을 옮기려면 `korail-collector.service`를 중지한 뒤 DB·`-wal`·`-shm`·로그를 함께 `data/raw/realtime/`로 이동하고 재시작할 것.
@@ -142,7 +144,8 @@ ax-data/
    - 시나리오: 지연 주입·시간표 이동·대피/선발 지정·선로 배정 덮어쓰기·파라미터 덮어쓰기
    - KPI: 최종 지연 합, 종별 정시율, 선로별 시격 여유도, 역×시간대 지연 증가, Baseline 비교
    - 2026-12-01 Baseline: 1,205편, 1호선 완행·경인급행 거의 완전 재현, 잔여 충돌은 공개 시간표의 도착·통과시각 부재가 주원인(§7.3)
-6. **문서·운영 정비:** 가정·한계 목록(`docs/ASSUMPTIONS_AND_LIMITATIONS.md`, R/S/D/T/V ID), 데이터 유실 복구(§7.5), `data/` 임시 Git 백업, `data/raw` 성격별 폴더 정리
+6. **데이터 파이프라인 보완:** 운행 준비중 브래킷(출발 추정 상한값 이벤트 240→67건), 운행 이벤트 달력 구조, 이상치 오매칭의심/대지연 분리, 공휴일 자동 판정, 수집기 API 호출 로그
+7. **문서·운영 정비:** 가정·한계 목록(`docs/ASSUMPTIONS_AND_LIMITATIONS.md`, R/S/D/T/V ID), 데이터 유실 복구(§7.5), `data/` 임시 Git 백업, `data/raw` 성격별 폴더 정리
 
 ---
 
@@ -153,10 +156,8 @@ ax-data/
 2. **[대기] 실측 기반 시뮬레이터 보정·재현**
    - 실측 지연을 열차 진입 지연으로 넣어 실제 1일 재현, `min_headway_s`·`recovery`·`dispatch` 보정
    - 회복 운전 등 정책 시나리오는 같은 설정의 Baseline과 비교(T-22)
-3. **데이터 파이프라인 보완 (지금 진행 가능)**
-   - '운행 준비중' 행을 출발 시각 추정에만 재사용해 시발역 이벤트 정밀도 개선(R-05, 현재 약 20%가 상한값)
-   - 파업·기상특보 기간 메타데이터(`config/calendar_events.toml`)와 이상치 플래그 분리(오매칭 의심 vs 실제 대지연, R-09·D-05)
-   - 공휴일 자동화(S-09), 수집기 `api_call_log` 테이블로 실패·빈 응답 호출까지 정확히 집계
+3. **데이터 파이프라인 보완 — 완료(2026-12-03)**: 운행 준비중 브래킷(R-05), `calendar_events.toml`·`운행이벤트` 컬럼(R-09, 파업 기간은 미등록), 이상치 오매칭의심/대지연 분리(D-05), 공휴일 자동화(S-09), 수집기 `api_call_log`(R-11)
+   - **남은 일:** 수집기 변경분 OCI 서버 배포(서비스 재시작), 파업 기간 확정 시 `calendar_events.toml` 등록
 4. **시뮬레이터 정밀도 (1차 자료 필요 항목 포함)**
    - 구로 경인선 평면교차, 건넘선 그래프 경로·분기기 위치 반영(T-19)
    - 정보공개청구로 정거장 배선약도·열차운전시행세칙 확보 시 승강장 배치·제한속도·시격 교체(V-01·V-04·T-05)
