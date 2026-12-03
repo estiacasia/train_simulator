@@ -28,6 +28,7 @@ uv run ax-data simulate --date 2026-12-01 --scenario config/scenarios/example_pe
 | `ax-data validate` | 실시간 ↔ 마스터 조인 키 매칭률 검증 | `join_validation/` |
 | `ax-data join` | 운행일별 조인, 역별 실측 지연량 산출 | `delay_events_*.*` |
 | `ax-data simulate --date D [--scenario F]` | DES 시뮬레이션, Baseline 대비 KPI 비교 | `simulation/<날짜>_<시나리오>/` |
+| `ax-data viewer --date D [--scenario 이름]` | 지도 기반 1일 Baseline vs 시나리오 비교 뷰어 (배속 재생·지연 단계 색상·구간 지연 히트맵) | `viewer/<날짜>_<시나리오>/index.html` |
 | `ax-data collect` | 코레일 GIS + 서울 지하철 실시간 수집기 (OCI 서버용) | `data/raw/realtime/korail_gis_realtime.db` |
 | `ax-data backup [--check-only\|--dry-run\|--print-migration]` | OCI 서버 DB 백업(sqlite3.backup→scp→검증→교체)·적재 현황 리포트. `.env`에 `OCI_HOST`·`OCI_USER`·`OCI_SSH_KEY`·`OCI_PROJECT_DIR` 필요 | `data/raw/realtime/korail_gis_cloud.db`, `ops/` |
 
@@ -49,6 +50,20 @@ config/               선로 배정 규칙, 시뮬레이터 파라미터, 운행
 `[[delays]]`(지연 주입), `[[schedule_shifts]]`(시간표 ±분 이동), `[[overtakes]]`(대피·선발 지정),
 `[[route_rules]]`(선로 배정 덮어쓰기), `[params_override]`(파라미터 부분 덮어쓰기)를 지원합니다.
 스키마는 `ax_data.simulator.load_scenario` 설명을 참고하세요.
+
+## 비교 뷰어
+
+```bash
+uv run ax-data simulate --date 2026-12-01 --scenario config/scenarios/example_recovery.toml
+uv run ax-data viewer --date 2026-12-01 --scenario example_recovery
+# → data/processed/viewer/20261201_example_recovery/index.html 을 브라우저로 열기
+```
+
+- 왼쪽 Baseline, 오른쪽 시나리오 지도가 같은 시각·같은 화면으로 움직입니다 (05:00부터, 30~600배속).
+- 열차 화살표 = 진행 방향, 색 = 지연 단계 (정시 1분 미만 / 경미 / 심각 = 종별 정시 기준 이상).
+- "구간별 1일 지연 히트맵": 왼쪽은 Baseline 구간 지연 합, 오른쪽은 시나리오 감소량(파랑 감소·빨강 증가). 구간·열차를 누르면 상세.
+- URL 해시로 상태 지정: `index.html#t=08:10&heat=1&center=126.92,37.515&zoom=12.6&speed=120&play=1`
+- 배경지도(OpenFreeMap)와 MapLibre 라이브러리만 인터넷에서 받고, 데이터는 `viewer_data.js`에 들어 있습니다.
 
 ## 테스트
 

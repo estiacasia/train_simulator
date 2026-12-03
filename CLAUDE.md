@@ -14,7 +14,7 @@
 ## 2. 개발 환경 및 실행 규칙
 - **OS / 런타임:** Windows 11, Python 3.12
 - **패키지 매니저:** `uv` (가상환경 `.venv` 사용, 모든 파이썬 실행은 `uv run python ...` 기준)
-- **실행 진입점:** `uv run ax-data <master|network|clean|validate|join|simulate|pipeline|collect|backup>` (`src/ax_data/cli.py`, 각 명령은 `python -m ax_data.<모듈>`과 동일)
+- **실행 진입점:** `uv run ax-data <master|network|clean|validate|join|simulate|viewer|pipeline|collect|backup>` (`src/ax_data/cli.py`, 각 명령은 `python -m ax_data.<모듈>`과 동일)
 - **테스트:** `uv run pytest` (`tests/`, data/processed 없으면 회귀 테스트 자동 건너뜀, `-m "not slow"`로 시뮬레이션 회귀 제외). 코드 수정 후 반드시 실행하고, 모델·가정 변경으로 Baseline KPI가 의도적으로 바뀌면 `tests/test_regression.py` 기준값을 함께 갱신할 것
 - **데이터베이스:** SQLite3 (WAL 모드)
 - **코드 작성 원칙:**
@@ -64,6 +64,9 @@ ax-data/
 │       │   ├── train_events.{parquet,csv}                # 열차×역 계획/모의 도착·출발·지연
 │       │   ├── train_summary.csv / skipped_trains.csv / kpi.json / kpi_headway.csv / kpi_delay_by_station_hour.csv
 │       │   └── compare_vs_baseline.csv / compare_by_station.csv (시나리오 실행 시)
+│       ├── viewer/<YYYYMMDD>_<시나리오>/                  # 지도 비교 뷰어 (build_viewer.py)
+│       │   ├── index.html / viewer_data.js                 # MapLibre 뷰어 + 역·구간 Polyline·열차별 역 시각 데이터
+│       │   └── segment_delay_compare.csv                   # 역 간 구간별 1일 지연 합 Baseline vs 시나리오
 │       ├── ops/                                          # 백업·적재 현황 리포트 (backup_report_*.txt, backup_daily_*.csv)
 │       ├── imagery_checks/                               # 위성사진+OSM 오버레이 판독 이미지 (Esri, 재배포 금지)
 │       └── track_network/                                # 선로 네트워크 (build_track_network.py)
@@ -89,6 +92,8 @@ ax-data/
 │       ├── join_realtime_schedule.py  # 운행일별 조인 및 역별 지연량 산출
 │       ├── build_track_network.py     # OSM 기반 선로 네트워크 구축
 │       ├── simulator.py               # SimPy DES 시뮬레이터 (Baseline·시나리오 비교)
+│       ├── build_viewer.py            # 지도 기반 1일 비교 뷰어 생성 (ax-data viewer)
+│       ├── viewer_template.html       # 뷰어 HTML 템플릿 (MapLibre GL, OpenFreeMap 배경지도)
 │       └── ops_backup.py              # OCI 서버 DB 원클릭 백업·점검 (ax-data backup)
 ├── tests/                             # pytest: 운행요일·파서·자정 넘김·중련·라우팅·시나리오 단위 + Baseline KPI 회귀
 ├── README.md
@@ -155,8 +160,9 @@ ax-data/
    - 2026-12-01 Baseline: 1,205편, 1호선 완행·경인급행 거의 완전 재현, 잔여 충돌은 공개 시간표의 도착·통과시각 부재가 주원인(§7.3)
 6. **데이터 파이프라인 보완:** 운행 준비중 브래킷(출발 추정 상한값 이벤트 240→67건), 운행 이벤트 달력 구조, 이상치 오매칭의심/대지연 분리, 공휴일 자동 판정, 수집기 API 호출 로그
 7. **운영 자동화:** `ax-data backup` 원클릭 백업·점검 (서버 스냅샷·검증·교체, 일자별 적재·수집 공백 리포트). 2026-12-03 실제 서버 백업 1회 성공 (58MB, 무결성 ok, 코레일 144,726행·지하철 95,248행, 12/2 스냅샷 653회·지하철 배치 956회)
-8. **엔지니어링 정비:** `ax-data` CLI, README, pytest 31개(단위 + Baseline KPI 회귀), 누락 의존성(`requests`) 보완
-9. **문서·운영 정비:** 가정·한계 목록(`docs/ASSUMPTIONS_AND_LIMITATIONS.md`, R/S/D/T/V ID), 데이터 유실 복구(§7.5), `data/` 임시 Git 백업(수집 DB는 제외), `data/raw` 성격별 폴더 정리
+8. **엔지니어링 정비:** `ax-data` CLI, README, pytest 36개(단위 + Baseline KPI 회귀), 누락 의존성(`requests`) 보완
+9. **지도 기반 1일 비교 뷰어** (`build_viewer.py`, `ax-data viewer`): Baseline·시나리오 지도 동기화 배속 재생, 진행 방향 화살표·지연 단계(정시/경미/심각) 색상, 구간별 1일 지연·감소량 히트맵, 1일·현재 시각 KPI, 열차·구간 팝업. 역 간 경로 175개 모두 OSM 선로 경로(직선 대체 0, T-23)
+10. **문서·운영 정비:** 가정·한계 목록(`docs/ASSUMPTIONS_AND_LIMITATIONS.md`, R/S/D/T/V ID), 데이터 유실 복구(§7.5), `data/` 임시 Git 백업(수집 DB는 제외), `data/raw` 성격별 폴더 정리
 
 ---
 
@@ -173,18 +179,19 @@ ax-data/
 4. **시뮬레이터 정밀도 (1차 자료 필요 항목 포함)**
    - 구로 경인선 평면교차, 건넘선 그래프 경로·분기기 위치 반영(T-19)
    - 정보공개청구로 정거장 배선약도·열차운전시행세칙 확보 시 승강장 배치·제한속도·시격 교체(V-01·V-04·T-05)
-5. **지도 기반 1일 비교 뷰어** (§6.1)
+5. **지도 기반 1일 비교 뷰어 — 완료(2026-12-03)** (§6.1)
+   - **후속:** 실측 지연(`delay_events_*`) 재생 레이어, 역×시간대 지연 증가(`kpi_delay_by_station_hour.csv`) 차트, 시나리오 3개 이상 동시 비교
 6. **운영 자동화 — 완료(2026-12-03)**: `ax-data backup` (서버 스냅샷·전송·검증·교체·리포트), `.env` OCI 접속 설정, 실제 서버 백업 1회 성공
    - **필요 시:** 주기적으로 `uv run ax-data backup` 실행해 로컬 DB 갱신, 서버 수집 DB 경로 이전은 `ax-data backup --print-migration` 절차로 수동 진행
-7. **엔지니어링 정비 — 완료(2026-12-03)**: `requests`·`holidays` 의존성, `ax-data` CLI(`ax_data.cli:main`), `README.md`, `tests/` 31개(pytest)
+7. **엔지니어링 정비 — 완료(2026-12-03)**: `requests`·`holidays` 의존성, `ax-data` CLI(`ax_data.cli:main`), `README.md`, `tests/` 36개(pytest)
 8. **보안 정책 예외 처리 후:** `.gitignore`의 `data/` 제외 원복(현재 임시 백업 중, 공개 저장소. 수집 DB `*.db`는 이미 제외)
 
-### 6.1 지도 기반 시각화 및 1일 비교 뷰어 (시뮬레이터 UI)
-- **선로·역 공간 데이터:** 구축 완료 — `data/processed/track_network/railway_tracks.geojson`, `stations_coords.json`, `stations.csv`
-- **남은 작업:**
-  - 시뮬레이션 결과(`train_events`의 열차별 역 통과·도착 시각)를 선로 Polyline 위 `(lat, lon, bearing)` 타임스텝 데이터로 보간하여 JSON 출력
-  - **1일 Baseline vs. 지연 저감 비교 대시보드 (MapLibre GL JS 또는 Leaflet):** 05:00~24:00 배속 재생, Baseline vs. 시나리오 동기화 비교, 진행 방향 화살표·지연 단계별 색상(정시/경미/심각) 마커
-  - **구간별 지연 감소 히트맵:** 역 간 선로 세그먼트별 1일 총 지연시간 감소량(분, %)을 선로 색상·굵기 및 클릭 팝업으로 시각화, 상단 KPI 요약 (`compare_by_station.csv`, `kpi_delay_by_station_hour.csv` 활용)
+### 6.1 지도 기반 시각화 및 1일 비교 뷰어 (시뮬레이터 UI) — 완료(2026-12-03)
+- **실행:** `uv run ax-data viewer --date 2026-12-01 [--scenario example_recovery]` → `data/processed/viewer/<날짜>_<시나리오>/index.html` 브라우저로 열기 (배경지도·MapLibre만 인터넷 필요)
+- **데이터 방식:** 타임스텝 위치를 미리 펼치지 않고 역 간 구간 Polyline(OSM 선로 경로) + 열차별 역 모의 도착·출발 시각만 `viewer_data.js`로 내보내고, 브라우저가 시각별 `(lat, lon, bearing)`을 보간 (1,205편 1.1~1.6MB)
+- **기능:** 05:00부터 30~600배속 재생, Baseline/시나리오 지도 이동·시각 동기화, 진행 방향 화살표·지연 단계 색상(정시 1분 미만 / 경미 / 심각 = `[kpi.on_time_min]` 종별 기준 이상), 노선군 필터, 구간별 1일 지연 히트맵(왼쪽 Baseline 지연 합, 오른쪽 감소량 색상·굵기, 클릭 팝업), 1일 KPI·종별 정시율·현재 운행 지연 요약, 역별 지연 변화(`compare_by_station.csv`)
+- **URL 해시:** `#t=08:10&heat=1&center=lon,lat&zoom=12&speed=120&play=1`
+- **한계:** 역 간 등속 보간·최단경로 진로(T-23), 시각화 전용으로 KPI 계산에는 영향 없음
 
 ---
 

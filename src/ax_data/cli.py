@@ -8,6 +8,7 @@ ax-data 명령행 진입점 (pyproject.toml [project.scripts] ax-data = "ax_data
   ax-data validate                        조인 키 매칭률 검증 (validate_join_keys)
   ax-data join                            운행일별 조인·지연량 산출 (join_realtime_schedule)
   ax-data simulate --date YYYY-MM-DD [--scenario 파일]   DES 시뮬레이션 (simulator)
+  ax-data viewer --date YYYY-MM-DD [--scenario 이름]      지도 기반 Baseline vs 시나리오 비교 뷰어 (build_viewer)
   ax-data pipeline [--date YYYY-MM-DD]    master → network → clean → validate → join (→ simulate baseline)
   ax-data collect                         실시간 수집기 실행 (OCI 서버용, 무한 루프)
   ax-data backup [--check-only|--dry-run|--print-migration]   OCI 서버 DB 백업·점검 (ops_backup)
@@ -27,6 +28,7 @@ COMMANDS = {
     "validate": "ax_data.validate_join_keys",
     "join": "ax_data.join_realtime_schedule",
     "simulate": "ax_data.simulator",
+    "viewer": "ax_data.build_viewer",
     "collect": "ax_data.collect_korail_gis",
     "backup": "ax_data.ops_backup",
 }
