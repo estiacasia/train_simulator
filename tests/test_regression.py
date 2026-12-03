@@ -9,10 +9,11 @@ MASTER = PROCESSED_DATA_DIR / "병목구간_기준스케줄_마스터_완성본.
 STATIONS = PROCESSED_DATA_DIR / "track_network" / "stations.csv"
 needs_data = pytest.mark.skipif(not (MASTER.exists() and STATIONS.exists()), reason="data/processed 산출물 없음")
 
-# 2026-12-03 기준값 (docs/ASSUMPTIONS_AND_LIMITATIONS.md §7.5). 모델·가정을 바꿔 값이 의도적으로 바뀌면 함께 갱신할 것
+# 2026-12-03 기준값 (docs/ASSUMPTIONS_AND_LIMITATIONS.md §7.5·§7.6). 모델·가정을 바꿔 값이 의도적으로 바뀌면 함께 갱신할 것
+# 2026-12-03 일반열차 우선순위 세분화(T-18): 1,633.4 → 1,630.5
 BASELINE_DATE = "2026-12-01"
 EXPECTED_TRAINS = 1205
-EXPECTED_FINAL_DELAY_MIN = 1633.4
+EXPECTED_FINAL_DELAY_MIN = 1630.5
 
 
 @pytest.mark.data

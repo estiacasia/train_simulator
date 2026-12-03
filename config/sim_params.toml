@@ -45,16 +45,24 @@ mode = "priority"
 #   "none"           : 규칙 없음 (자원이 비면 먼저 출발)
 keep_order = "same_priority"
 [dispatch.priority]
+# 계통별 기본 등급 (작을수록 우선) [가정] (T-18)
 KTX_HSL = 0
 KTX_GB1 = 0
-GEN = 1
-L1_SEOUL_EXP = 2
-L1_GB_EXP = 2
-L1_GI_EXP = 2
-L1_GB_LOC = 3
-L1_GI_LOC = 3
-L1_GM_SHUTTLE = 3
-FRT = 4
+GEN = 1                          # 일반열차 — 종별은 아래 [dispatch.priority_by_group] 이 우선
+L1_SEOUL_EXP = 3
+L1_GB_EXP = 3
+L1_GI_EXP = 3
+L1_GB_LOC = 4
+L1_GI_LOC = 4
+L1_GM_SHUTTLE = 4
+FRT = 5
+
+[dispatch.priority_by_group]
+# 노선군(종별)별 등급 — 있으면 계통 등급 대신 사용 [가정] (T-18, 2026-12-03 일반열차 세분화)
+"일반열차(ITX-새마을)" = 1
+"일반열차(ITX-마음)" = 1
+"일반열차(새마을)" = 2
+"일반열차(무궁화)" = 2
 
 [routing]
 # 계통별 사용 선로는 config/track_assignment_rules.csv 가 단일 원천 (시나리오 [[route_rules]]로 덮어쓰기)

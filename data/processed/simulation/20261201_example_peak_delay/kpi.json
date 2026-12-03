@@ -1,13 +1,13 @@
 {
  "kpi": {
   "trains": 1205,
-  "sum_final_delay_min": 1658.3,
-  "sum_stop_arrival_delay_min": 4175.3,
+  "sum_final_delay_min": 1655.5,
+  "sum_stop_arrival_delay_min": 4173.8,
   "delayed_trains_final_ge_1min": 295,
-  "on_time_rate_final_pct": 93.03,
+  "on_time_rate_final_pct": 93.11,
   "on_time_rate_by_class_pct": {
    "FRT": 100.0,
-   "GEN": 67.7,
+   "GEN": 68.5,
    "KTX_GB1": 90.0,
    "KTX_HSL": 83.2,
    "L1_GB_EXP": 93.6,
@@ -98,13 +98,19 @@
     "KTX_HSL": 0,
     "KTX_GB1": 0,
     "GEN": 1,
-    "L1_SEOUL_EXP": 2,
-    "L1_GB_EXP": 2,
-    "L1_GI_EXP": 2,
-    "L1_GB_LOC": 3,
-    "L1_GI_LOC": 3,
-    "L1_GM_SHUTTLE": 3,
-    "FRT": 4
+    "L1_SEOUL_EXP": 3,
+    "L1_GB_EXP": 3,
+    "L1_GI_EXP": 3,
+    "L1_GB_LOC": 4,
+    "L1_GI_LOC": 4,
+    "L1_GM_SHUTTLE": 4,
+    "FRT": 5
+   },
+   "priority_by_group": {
+    "일반열차(ITX-새마을)": 1,
+    "일반열차(ITX-마음)": 1,
+    "일반열차(새마을)": 2,
+    "일반열차(무궁화)": 2
    }
   },
   "routing": {

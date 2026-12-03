@@ -73,3 +73,14 @@ def test_deep_merge_and_shift():
     trs = [_train("a", "17"), _train("b", "15")]
     apply_schedule_shifts(trs, [{"train": "17", "minutes": 3}])
     assert trs[0].nodes[0].plan_arr == 1180 and trs[1].nodes[0].plan_arr == 1000
+
+
+def test_train_priority_by_group():
+    from ax_data.simulator import load_params, train_priority
+    d = load_params()["dispatch"]
+    p = lambda cls, grp: train_priority(cls, grp, d["priority"], d.get("priority_by_group", {}))
+    ktx, itx, itx_m = p("KTX_HSL", "고속열차(KTX)"), p("GEN", "일반열차(ITX-새마을)"), p("GEN", "일반열차(ITX-마음)")
+    mugung, saemaul = p("GEN", "일반열차(무궁화)"), p("GEN", "일반열차(새마을)")
+    l1_exp, l1_loc, frt = p("L1_GB_EXP", "1호선"), p("L1_GB_LOC", "1호선"), p("FRT", "화물열차")
+    assert ktx < itx == itx_m < mugung == saemaul < l1_exp < l1_loc < frt      # KTX > ITX > 새마을·무궁화 > 1호선 급행 > 완행 > 화물
+    assert train_priority("GEN", "일반열차(신규종별)", {"GEN": 1}, {}) == 1      # 종별 표에 없으면 계통 등급

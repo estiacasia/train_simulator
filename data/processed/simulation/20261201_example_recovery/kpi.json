@@ -104,13 +104,19 @@
     "KTX_HSL": 0,
     "KTX_GB1": 0,
     "GEN": 1,
-    "L1_SEOUL_EXP": 2,
-    "L1_GB_EXP": 2,
-    "L1_GI_EXP": 2,
-    "L1_GB_LOC": 3,
-    "L1_GI_LOC": 3,
-    "L1_GM_SHUTTLE": 3,
-    "FRT": 4
+    "L1_SEOUL_EXP": 3,
+    "L1_GB_EXP": 3,
+    "L1_GI_EXP": 3,
+    "L1_GB_LOC": 4,
+    "L1_GI_LOC": 4,
+    "L1_GM_SHUTTLE": 4,
+    "FRT": 5
+   },
+   "priority_by_group": {
+    "일반열차(ITX-새마을)": 1,
+    "일반열차(ITX-마음)": 1,
+    "일반열차(새마을)": 2,
+    "일반열차(무궁화)": 2
    }
   },
   "routing": {

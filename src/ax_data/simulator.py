@@ -285,9 +285,17 @@ def _sec(v, cutoff: float) -> float | None:
     return s + 86400 if s < cutoff else s
 
 
+def train_priority(cls: str, group: str, prio: dict, prio_grp: dict) -> int:
+    """선로 경합 등급 (작을수록 우선): 노선군(종별) 등급 → 계통 등급 → 기본 9."""
+    if group in prio_grp:
+        return int(prio_grp[group])
+    return int(prio.get(cls, 9))
+
+
 def build_trains(master_day: pd.DataFrame, km: dict, router: Router, params: dict) -> tuple[list[Train], pd.DataFrame]:
     cutoff = params["general"]["service_day_cutoff_hour"] * 3600
     prio = params["dispatch"]["priority"]
+    prio_grp = params["dispatch"].get("priority_by_group", {})      # 노선군(종별) 등급이 계통 등급보다 우선
     fifo = params["dispatch"]["mode"] == "fifo"
     trains, skipped = [], []
     keys = ["노선군", "시트명", "운행요일", "열차번호"]
@@ -364,8 +372,9 @@ def build_trains(master_day: pd.DataFrame, km: dict, router: Router, params: dic
         if not ok or not sections:
             skipped.append((tid, "본선 밖 경로(수서고속선 등)")); continue
         tno = str(g["열차번호"].iloc[0])
-        trains.append(Train(tid, tno, g["노선군"].iloc[0], cls, direction,
-                            0 if fifo else int(prio.get(cls, 5)), nodes, sections, {tno}))
+        grp = g["노선군"].iloc[0]
+        trains.append(Train(tid, tno, grp, cls, direction,
+                            0 if fifo else train_priority(cls, grp, prio, prio_grp), nodes, sections, {tno}))
     trains, merged = merge_coupled(trains)
     skipped += merged
     return trains, pd.DataFrame(skipped, columns=["train", "사유"])

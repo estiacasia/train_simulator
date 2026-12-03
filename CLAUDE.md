@@ -154,13 +154,13 @@ ax-data/
    - 코레일 역 통과 시각 추정(공식 delay 대비 상관 0.95, MAE 1.7분), 지하철 `recptn_dt` 기반 역별 지연
 4. **선로 네트워크** (`build_track_network.py`): Geofabrik PBF에서 선로코드(GB1/GB2/GB3/GU/HSL/SHL/L1U)·좌측통행 방향·건넘선·승강장·서울기점 km 산출. Gemini 답변·공식 자료(철도통계연보)·위성사진으로 교차검증(§6.1~6.4)
 5. **DES 시뮬레이터** (`simulator.py`, `config/sim_params.toml`, `config/track_assignment_rules.csv`)
-   - 블록·최소 시격·역 정차선 용량·분기점 경합·중련 병합·등급 우선순위·출발 순서 유지 규칙
+   - 블록·최소 시격·역 정차선 용량·분기점 경합·중련 병합·등급 우선순위(KTX > ITX > 새마을·무궁화 > 1호선 급행 > 완행 > 화물, `[dispatch.priority_by_group]`)·출발 순서 유지 규칙
    - 시나리오: 지연 주입·시간표 이동·대피/선발 지정·선로 배정 덮어쓰기·파라미터 덮어쓰기
    - KPI: 최종 지연 합, 종별 정시율, 선로별 시격 여유도, 역×시간대 지연 증가, Baseline 비교
-   - 2026-12-01 Baseline: 1,205편, 1호선 완행·경인급행 거의 완전 재현, 잔여 충돌은 공개 시간표의 도착·통과시각 부재가 주원인(§7.3)
+   - 2026-12-01 Baseline: 1,205편, 최종지연 합 1,630.5분(일반열차 세분화 후, §7.6), 1호선 완행·경인급행 거의 완전 재현, 잔여 충돌은 공개 시간표의 도착·통과시각 부재가 주원인(§7.3)
 6. **데이터 파이프라인 보완:** 운행 준비중 브래킷(출발 추정 상한값 이벤트 240→67건), 운행 이벤트 달력 구조, 이상치 오매칭의심/대지연 분리, 공휴일 자동 판정, 수집기 API 호출 로그
 7. **운영 자동화:** `ax-data backup` 원클릭 백업·점검 (서버 스냅샷·검증·교체, 일자별 적재·수집 공백 리포트). 2026-12-03 실제 서버 백업 1회 성공 (58MB, 무결성 ok, 코레일 144,726행·지하철 95,248행, 12/2 스냅샷 653회·지하철 배치 956회)
-8. **엔지니어링 정비:** `ax-data` CLI, README, pytest 37개(단위 + Baseline KPI 회귀), 누락 의존성(`requests`) 보완
+8. **엔지니어링 정비:** `ax-data` CLI, README, pytest 38개(단위 + Baseline KPI 회귀), 누락 의존성(`requests`) 보완
 9. **지도 기반 1일 비교 뷰어** (`build_viewer.py`, `ax-data viewer`): 노선도/지도 보기 전환, Baseline·시나리오 동기화 배속 재생, 진행 방향 화살표·지연 단계(정시/경미/심각) 색상, 구간별 1일 지연·감소량 히트맵, 1일·현재 시각 KPI, 열차·구간 팝업. 역 간 경로 175개 모두 OSM 선로 경로(직선 대체 0, T-23)
 10. **문서·운영 정비:** 가정·한계 목록(`docs/ASSUMPTIONS_AND_LIMITATIONS.md`, R/S/D/T/V ID), 데이터 유실 복구(§7.5), `data/` 임시 Git 백업(수집 DB는 제외), `data/raw` 성격별 폴더 정리
 
@@ -183,7 +183,7 @@ ax-data/
    - **후속:** 실측 지연(`delay_events_*`) 재생 레이어, 역×시간대 지연 증가(`kpi_delay_by_station_hour.csv`) 차트, 시나리오 3개 이상 동시 비교
 6. **운영 자동화 — 완료(2026-12-03)**: `ax-data backup` (서버 스냅샷·전송·검증·교체·리포트), `.env` OCI 접속 설정, 실제 서버 백업 1회 성공
    - **필요 시:** 주기적으로 `uv run ax-data backup` 실행해 로컬 DB 갱신, 서버 수집 DB 경로 이전은 `ax-data backup --print-migration` 절차로 수동 진행
-7. **엔지니어링 정비 — 완료(2026-12-03)**: `requests`·`holidays` 의존성, `ax-data` CLI(`ax_data.cli:main`), `README.md`, `tests/` 37개(pytest)
+7. **엔지니어링 정비 — 완료(2026-12-03)**: `requests`·`holidays` 의존성, `ax-data` CLI(`ax_data.cli:main`), `README.md`, `tests/` 38개(pytest)
 8. **보안 정책 예외 처리 후:** `.gitignore`의 `data/` 제외 원복(현재 임시 백업 중, 공개 저장소. 수집 DB `*.db`는 이미 제외)
 
 ### 6.1 지도 기반 시각화 및 1일 비교 뷰어 (시뮬레이터 UI) — 완료(2026-12-03)
