@@ -39,7 +39,7 @@ LOCAL_DB = REALTIME_DATA_DIR / "korail_gis_cloud.db"
 REPORT_DIR = PROCESSED_DATA_DIR / "ops"
 REMOTE_SNAPSHOT = "/tmp/korail_backup.db"
 SERVER_DB_NAME = "korail_gis_realtime.db"
-EXPECTED_KORAIL_NIGHT_GAP = ("02:30", "05:00")   # 전국 운행 0대 → INSERT 생략 (CLAUDE.md §4.3)
+EXPECTED_KORAIL_NIGHT_GAP = ("02:00", "05:00")   # 전국 운행 0대 → INSERT 생략 (실측 02:28~04:44, CLAUDE.md §4.3)
 SUBWAY_HOURS = (7, 23)                            # 07:00~22:59 수집
 GAP_ALERT_MIN = 10                                # 2분 주기 기준 10분 넘는 공백 경고
 
@@ -161,6 +161,18 @@ def verify_and_replace(incoming: Path) -> None:
             if src.exists():
                 shutil.move(src, dst)
     shutil.move(incoming, LOCAL_DB)
+    # 검증 시 열면서 생긴 받은 파일의 WAL·SHM: 비어 있으면 삭제, 내용이 있으면 본 파일과 함께 이동 (데이터 유실 방지)
+    for suf in ("-wal", "-shm"):
+        f = Path(str(incoming) + suf)
+        if not f.exists():
+            continue
+        target = Path(str(LOCAL_DB) + suf)
+        if suf == "-wal" and f.stat().st_size > 0:
+            if target.exists():
+                target.unlink()
+            shutil.move(f, target)
+        else:
+            f.unlink()
     print("      교체 완료:", ", ".join(f"{t} {n:,}" for t, n in new.items()), "(이전본: korail_gis_cloud.prev.db)")
 
 

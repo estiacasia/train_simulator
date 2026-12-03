@@ -45,3 +45,5 @@ def test_verify_and_replace(tmp_path, monkeypatch):
     ob.verify_and_replace(big)
     assert ob.db_counts(local)[1]["train_positions"] == 8
     assert ob.db_counts(tmp_path / "korail_gis_cloud.prev.db")[1]["train_positions"] == 5   # 이전 세대 보관
+    assert not list(tmp_path.glob("big.incoming*"))                     # 교체 성공 시 받은 파일·WAL·SHM 잔여물 없음
+    assert small.exists()                                                  # 중단된 수신본은 점검용으로 보존

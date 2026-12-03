@@ -23,6 +23,9 @@ data/**/korail_gis_realtime.db
 data/**/collector.log
 # 백업 스크립트 임시·이전 세대 파일
 data/**/*.incoming
+data/**/*.incoming-*
 data/**/*.prev.db
+# 실시간 수집 DB (사내 데이터 정리 대상 아님, ax-data backup으로 서버에서 재수신) — GitHub 용량 한도 방지
+data/**/*.db
 .env
 .idea/
