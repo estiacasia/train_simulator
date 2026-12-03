@@ -62,10 +62,35 @@ th { color: var(--muted); font-weight: 500; font-size: 11px; }
 .maplibregl-popup-content { background: var(--panel); color: var(--ink); font-size: 12px; padding: 10px 12px; }
 .maplibregl-popup-tip { border-top-color: var(--panel) !important; border-bottom-color: var(--panel) !important; }
 .popt { font-weight: 700; margin-bottom: 4px; }
+[hidden] { display: none !important; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-left: auto; }
+.seg button { border: 0; border-radius: 0; background: var(--panel); padding: 6px 16px; font-weight: 600; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: #fff; }
+#views { position: relative; min-height: 0; display: grid; }
+#views > * { grid-area: 1 / 1; min-height: 0; }
+#sch { display: grid; grid-template-rows: 1fr 1fr; gap: 2px; background: var(--line); }
+#sch.single { grid-template-rows: 1fr; }
+.schwrap { position: relative; background: var(--panel); min-height: 0; overflow: hidden; }
+.schwrap svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
+.schwrap svg.drag { cursor: grabbing; }
+.sch-st { fill: var(--panel); stroke: var(--ink); stroke-width: 1.5; }
+.sch-lb { font-size: 11px; fill: var(--ink); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+.sch-lb.virtual { fill: var(--muted); font-style: italic; }
+.sch-tr { stroke: var(--panel); stroke-width: 1.4px; paint-order: stroke; cursor: pointer; }
+.sch-lane { stroke-width: 2.6px; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.popup { position: absolute; z-index: 5; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.18); padding: 10px 12px; font-size: 12px; max-width: 300px; }
+.popup .x { position: absolute; top: 4px; right: 6px; border: 0; background: none; padding: 2px 6px; }
+.hint { position: absolute; bottom: 8px; right: 10px; color: var(--muted); font-size: 11px; pointer-events: none; }
+.tracklg div { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+.tracklg i { width: 22px; height: 3px; border-radius: 2px; flex: none; }
 @media (max-width: 800px) {
   #app { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; height: auto; min-height: 100vh; }
   aside { border-right: 0; border-bottom: 1px solid var(--line); }
   #maps { grid-template-columns: 1fr; grid-auto-rows: 60vh; }
+  #sch { grid-template-rows: 50vh 50vh; }
+  #sch.single { grid-template-rows: 60vh; }
 }
 </style>
 </head>
@@ -74,6 +99,9 @@ th { color: var(--muted); font-weight: 500; font-size: 11px; }
   <header>
     <h1>수도권 철도 병목 구간 · 1일 비교 뷰어</h1>
     <span class="sub" id="subtitle"></span>
+    <div class="seg" role="tablist" aria-label="보기 전환">
+      <button data-view="sch" class="on">노선도</button><button data-view="map">지도</button>
+    </div>
   </header>
   <aside>
     <section>
@@ -112,13 +140,19 @@ th { color: var(--muted); font-weight: 500; font-size: 11px; }
       <div><span class="sw" style="background:var(--minor)"></span>경미 (1분 ~ 종별 정시 기준 미만)</div>
       <div><span class="sw" style="background:var(--major)"></span>심각 (종별 정시 기준 이상: KTX 5·일반 10·화물 30분)</div>
       <div id="heatLegend" hidden>
-        <div class="note" style="margin-top:8px">히트맵 왼쪽: Baseline 구간 지연 합 (분)</div>
+        <div class="note" style="margin-top:8px">히트맵 Baseline: 구간 지연 합 (분)</div>
         <div class="ramp" style="background:linear-gradient(90deg,#fde7c4,#f4a259,#c8432b)"></div>
         <div class="ramp-l"><span>0</span><span id="heatMax"></span></div>
-        <div class="note" id="heatRightNote">히트맵 오른쪽: 시나리오 지연 감소량 (분, 굵기 = 크기)</div>
+        <div class="note" id="heatRightNote">히트맵 시나리오: Baseline 대비 지연 감소량 (분, 굵기 = 크기)</div>
         <div class="ramp" id="heatRightRamp" style="background:linear-gradient(90deg,var(--worse),#d9dce3,var(--better))"></div>
         <div class="ramp-l" id="heatRightL"><span>증가</span><span>0</span><span>감소</span></div>
       </div>
+    </section>
+
+    <section class="tracklg" id="trackLegend">
+      <h2>노선도 선로</h2>
+      <div id="trackLegendBody"></div>
+      <div class="note">같은 구간의 평행선 = 선로·방향별 가닥 (하행 위, 상행 아래). 선로 위에 올리면 이름 표시</div>
     </section>
 
     <section id="stationSec" hidden>
@@ -133,12 +167,22 @@ th { color: var(--muted); font-weight: 500; font-size: 11px; }
         배경지도 OpenFreeMap © OpenMapTiles © OpenStreetMap contributors</div>
     </section>
   </aside>
-  <div id="maps">
+  <main id="views">
+  <div id="sch">
+    <div class="schwrap" id="schWrapB"><svg id="schB"></svg>
+      <div class="maplabel"><b>Baseline</b><span id="schLabB"></span></div></div>
+    <div class="schwrap" id="schWrapS"><svg id="schS"></svg>
+      <div class="maplabel"><b id="schTitleS">시나리오</b><span id="schLabS"></span></div>
+    </div>
+    <div class="hint" style="z-index:3">휠: 가로 확대 · 드래그: 이동 · 더블클릭: 전체 보기</div>
+  </div>
+  <div id="maps" hidden>
     <div class="mapwrap"><div class="map" id="mapB"></div>
       <div class="maplabel"><b>Baseline</b><span id="labB"></span></div></div>
     <div class="mapwrap" id="wrapS"><div class="map" id="mapS"></div>
       <div class="maplabel"><b id="titleS">시나리오</b><span id="labS"></span></div></div>
   </div>
+  </main>
 </div>
 
 <script>
@@ -186,11 +230,13 @@ function state(tr, tm, t) {
   if (i === n - 1 || t <= tm[i][1]) {                       // 역에 정차(또는 통과 순간)
     const s = i < n - 1 ? tr.seg[i] : tr.seg[i - 1];
     const p = i < n - 1 ? along(s, tr.st[i], tr.st[i + 1], 0) : along(s, tr.st[i - 1], tr.st[i], 1);
-    return { lon: p[0], lat: p[1], brg: p[2], delay: tm[i][2], at: i, next: Math.min(i + 1, n - 1) };
+    return { lon: p[0], lat: p[1], brg: p[2], delay: tm[i][2], at: i, next: Math.min(i + 1, n - 1),
+             si: i < n - 1 ? i : i - 1, sf: i < n - 1 ? 0 : 1 };
   }
   const f = (t - tm[i][1]) / Math.max(1, tm[i + 1][0] - tm[i][1]);
   const p = along(tr.seg[i], tr.st[i], tr.st[i + 1], f);
-  return { lon: p[0], lat: p[1], brg: p[2], delay: tm[i][3] + (tm[i + 1][2] - tm[i][3]) * f, at: null, prev: i, next: i + 1 };
+  return { lon: p[0], lat: p[1], brg: p[2], delay: tm[i][3] + (tm[i + 1][2] - tm[i][3]) * f, at: null, prev: i, next: i + 1,
+           si: i, sf: Math.max(0, Math.min(1, f)) };
 }
 const band = (d, thr) => d < 1 ? 0 : d < thr ? 1 : 2;
 
@@ -282,27 +328,210 @@ if (mapS) {
   sync(mapB, mapS); sync(mapS, mapB);
 }
 
+// ---------- 노선도 (스키매틱) ----------
+const SCH = D.schematic, SVGNS = "http://www.w3.org/2000/svg";
+const LANE = { GB1: 5, GB3: 11, GB2: 17 };                 // 본선 중심에서 선로별 평행선 간격(px), 하행 위·상행 아래
+const TRACK_COL = { GB1: "#5b6577", GB2: "#1f5fbf", GB3: "#45a3e0", GU: "#2fa37f", HSL: "#c2417a", SHL: "#e08ab0", L1U: "#1f5fbf" };
+if (DARK) Object.assign(TRACK_COL, { GB1: "#9aa3b5", GB2: "#5d8fe8" });
+const TRACK_NAME = { GB1: "경부1선 · KTX·일반·화물, 구로 이남 급행", GB2: "경부2선 · 1호선 완행", GB3: "경부3선 · 서울~구로 급행",
+  GU: "경의선", HSL: "경부고속선", SHL: "시흥연결선", L1U: "서울 지하 1호선" };
+const ROW_PX = 95;
+const SV = { kx: 28, tx: 30, ty: 110, fitted: false };     // x_px = tx + x·kx, y_px = ty + y·ROW_PX
+const scr = name => { const p = SCH.st[name]; return p ? [SV.tx + p[0] * SV.kx, SV.ty + p[1] * ROW_PX] : null; };
+const svgEl = (tag, attrs, parent) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+
+const usedTracks = new Set(D.segments.map(g => g.track).filter(Boolean));
+document.getElementById("trackLegendBody").innerHTML = Object.keys(TRACK_NAME).filter(k => usedTracks.has(k))
+  .map(k => `<div><i style="background:${TRACK_COL[k]}"></i>${k} ${TRACK_NAME[k]}</div>`).join("");
+
+// 역별 평행선 폭(가장 바깥 선로 간격)
+const stExt = {};
+D.segments.forEach(g => { const o = (LANE[g.track] || 5) + 5; [g.from, g.to].forEach(s => stExt[s] = Math.max(stExt[s] || 0, o)); });
+
+function segLine(k) {                                       // 구간 → 화면 좌표 꺾은선 (경유점 포함, 선로·방향별 평행 이동)
+  const g = D.segments[k], pts = [g.from, ...(g.via || []), g.to].map(scr);
+  if (pts.some(p => !p)) return null;
+  const sgn = SCH.order[g.from] < SCH.order[g.to] ? 1 : -1;  // 역 순번 기준 방향으로 법선을 맞춤
+  const off = (LANE[g.track] || 5) * (g.dir === "하행" ? -1 : 1);
+  const nrm = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    let ux = (pts[i + 1][0] - pts[i][0]) * sgn, uy = (pts[i + 1][1] - pts[i][1]) * sgn; const L = Math.hypot(ux, uy) || 1;
+    nrm.push([-uy / L * off, ux / L * off]);
+  }
+  return pts.map((p, i) => {
+    const a = nrm[Math.max(0, i - 1)], b = nrm[Math.min(nrm.length - 1, i)];
+    return [p[0] + (a[0] + b[0]) / 2, p[1] + (a[1] + b[1]) / 2];
+  });
+}
+function pointAt(pts, f) {                                  // 꺾은선 위 진행률 f 지점 [x, y, 각도]
+  const seg = []; let tot = 0;
+  for (let i = 0; i < pts.length - 1; i++) { const l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]); seg.push(l); tot += l; }
+  let d = Math.max(0, Math.min(1, f)) * tot, i = 0;
+  while (i < seg.length - 1 && d > seg[i]) { d -= seg[i]; i++; }
+  const A = pts[i], B = pts[i + 1], u = seg[i] ? d / seg[i] : 0;
+  return [A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u, Math.atan2(B[1] - A[1], B[0] - A[0]) / rad];
+}
+
+function makeSch(svg, side) {
+  const P = { svg, side, pool: new Map() };
+  P.gHeat = svgEl("g", {}, svg); P.gHeat.style.display = "none";
+  P.gLane = svgEl("g", {}, svg); P.gSt = svgEl("g", {}, svg); P.gTr = svgEl("g", {}, svg);
+  svg.addEventListener("click", e => {
+    const tg = e.target, r = svg.getBoundingClientRect();
+    const at = [e.clientX - r.left, e.clientY - r.top];
+    if (tg.dataset.idx != null) schPopup(P, trainHTML(+tg.dataset.idx), at);
+    else if (tg.dataset.k != null) schPopup(P, heatHTML(+tg.dataset.k), at);
+    else closePopups();
+  });
+  return P;
+}
+const SCH_PANELS = [makeSch(document.getElementById("schB"), "B")];
+if (HAS_S) SCH_PANELS.push(makeSch(document.getElementById("schS"), "S"));
+else { document.getElementById("schWrapS").remove(); document.getElementById("sch").classList.add("single"); }
+
+function mix(a, b, u) {
+  const pa = [1, 3, 5].map(i => parseInt(a.slice(i, i + 2), 16)), pb = [1, 3, 5].map(i => parseInt(b.slice(i, i + 2), 16));
+  return "#" + pa.map((v, i) => Math.round(v + (pb[i] - v) * u).toString(16).padStart(2, "0")).join("");
+}
+function schStatic(P) {
+  [P.gHeat, P.gLane, P.gSt].forEach(g => g.replaceChildren());
+  // 히트맵 (역 중심 사이 굵은 띠)
+  D.heat.forEach((h, k) => {
+    const g = D.segments[h.seg], pts = [g.from, ...(g.via || []), g.to].map(scr); if (pts.some(p => !p)) return;
+    const v = P.side === "B" ? h.base : h.diff;
+    let col, w;
+    if (P.side === "B") { const u = Math.min(1, v / heatMaxBase); col = u < .5 ? mix("#fde7c4", "#f4a259", u * 2) : mix("#f4a259", "#c8432b", (u - .5) * 2); w = 6 + 34 * u; }
+    else { const u = Math.max(-1, Math.min(1, v / heatMaxDiff)); col = u >= 0 ? mix("#d9dce3", "#2b6cb0", u) : mix("#d9dce3", "#c53030", -u); w = 6 + 34 * Math.abs(u); }
+    svgEl("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: col, "stroke-width": w, "stroke-opacity": .55,
+      "stroke-linejoin": "round", "data-k": k, style: "cursor:pointer" }, P.gHeat);
+  });
+  // 선로 (구간 × 선로 × 방향 평행선)
+  D.segments.forEach((g, k) => {
+    const L = segLine(k); if (!L) return;
+    const ln = svgEl("polyline", { points: L.map(p => p.join(",")).join(" "), class: "sch-lane", stroke: TRACK_COL[g.track] || "#999" }, P.gLane);
+    svgEl("title", {}, ln).textContent = `${g.track || "?"} ${g.dir} · ${g.from} → ${g.to}${TRACK_NAME[g.track] ? " · " + TRACK_NAME[g.track] : ""}`;
+  });
+  // 역 (평행선을 덮는 캡슐 + 기울인 역명)
+  Object.keys(SCH.st).forEach(name => {
+    const [x, y] = scr(name), ext = stExt[name] || 9, side = SCH.st[name][2], virtual = name.includes("분기점");
+    if (virtual) svgEl("circle", { cx: x, cy: y, r: 3.5, class: "sch-st" }, P.gSt);
+    else svgEl("rect", { x: x - 4, y: y - ext, width: 8, height: 2 * ext, rx: 4, class: "sch-st" }, P.gSt);
+    const ly = side > 0 ? y - ext - 5 : y + ext + 12;
+    const tx = svgEl("text", { x: x - 2, y: ly, class: "sch-lb" + (virtual ? " virtual" : ""),
+      transform: `rotate(${side > 0 ? -40 : 40} ${x - 2} ${ly})` }, P.gSt);
+    tx.textContent = virtual ? "시흥연결선 분기" : name;
+  });
+}
+const ARROW = "M7,0 L-5,-5 L-2,0 L-5,5 Z";
+function schTrains(P, list) {
+  const seen = new Set();
+  list.forEach(({ idx, s, band }) => {
+    const tr = D.trains[idx];
+    let L; const k = tr.seg[s.si];
+    if (k >= 0) L = segLine(k);
+    else L = [scr(ST[tr.st[s.si]].name), scr(ST[tr.st[s.si + 1]].name)];
+    if (!L || L.some(p => !p)) return;
+    const [x, y, ang] = pointAt(L, s.sf);
+    let p = P.pool.get(idx);
+    if (!p) { p = svgEl("path", { d: ARROW, class: "sch-tr", "data-idx": idx }, P.gTr); P.pool.set(idx, p); }
+    p.setAttribute("transform", `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${ang.toFixed(0)})`);
+    p.setAttribute("fill", band === 0 ? COL.on : band === 1 ? COL.minor : COL.major);
+    p.style.display = ""; seen.add(idx);
+  });
+  P.pool.forEach((p, idx) => { if (!seen.has(idx)) p.style.display = "none"; });
+}
+function schFit() {
+  const svg = SCH_PANELS[0].svg, w = svg.clientWidth, h = svg.clientHeight;
+  if (!w || !h) return;
+  const xs = Object.values(SCH.st).map(p => p[0]), ys = Object.values(SCH.st).map(p => p[1]);
+  const minx = Math.min(...xs), maxx = Math.max(...xs), maxy = Math.max(...ys);
+  SV.kx = (w - 90) / Math.max(1, maxx - minx);
+  SV.tx = 30 - minx * SV.kx;
+  SV.ty = Math.max(95, (h - maxy * ROW_PX) / 2 + 10);
+  SV.fitted = true; schRedraw();
+}
+function schRedraw() { closePopups(); SCH_PANELS.forEach(schStatic); render(); }
+
+// 노선도 팝업
+function closePopups() { document.querySelectorAll(".popup").forEach(p => p.remove()); }
+function schPopup(P, html, at) {
+  closePopups(); if (!html) return;
+  const wrap = P.svg.parentElement, d = document.createElement("div");
+  d.className = "popup"; d.innerHTML = `<button class="x" aria-label="닫기">×</button>` + html;
+  wrap.appendChild(d);
+  const W = wrap.clientWidth, H = wrap.clientHeight;
+  d.style.left = Math.max(8, Math.min(at[0] + 12, W - d.offsetWidth - 8)) + "px";
+  d.style.top = Math.max(8, Math.min(at[1] + 12, H - d.offsetHeight - 8)) + "px";
+  d.querySelector(".x").onclick = closePopups;
+}
+
+// 확대(가로)·이동 — 두 패널 공유
+SCH_PANELS.forEach(P => {
+  const svg = P.svg; let drag = null;
+  svg.addEventListener("wheel", e => {
+    e.preventDefault();
+    const r = svg.getBoundingClientRect(), mx = e.clientX - r.left;
+    if (e.shiftKey) { SV.tx -= e.deltaY; }
+    else { const f = Math.exp(-e.deltaY * 0.0015), k = Math.max(8, Math.min(400, SV.kx * f)); SV.tx = mx - (mx - SV.tx) * (k / SV.kx); SV.kx = k; }
+    schRedraw();
+  }, { passive: false });
+  svg.addEventListener("pointerdown", e => { if (e.target.dataset.idx != null || e.target.dataset.k != null) return;
+    drag = [e.clientX, e.clientY, SV.tx, SV.ty, false]; svg.setPointerCapture(e.pointerId); });
+  svg.addEventListener("pointermove", e => { if (!drag) return;
+    const dx = e.clientX - drag[0], dy = e.clientY - drag[1];
+    if (!drag[4] && Math.hypot(dx, dy) < 3) return;
+    drag[4] = true; svg.classList.add("drag"); SV.tx = drag[2] + dx; SV.ty = drag[3] + dy; schRedraw(); });
+  svg.addEventListener("pointerup", () => { drag = null; svg.classList.remove("drag"); });
+  svg.addEventListener("dblclick", e => { e.preventDefault(); schFit(); });
+});
+
+// ---------- 보기 전환 (노선도 / 지도) ----------
+let VIEW = "sch", mapsShown = false;
+function setView(v) {
+  VIEW = v;
+  document.querySelectorAll(".seg button").forEach(b => b.classList.toggle("on", b.dataset.view === v));
+  document.getElementById("sch").hidden = v !== "sch";
+  document.getElementById("maps").hidden = v !== "map";
+  document.getElementById("trackLegend").hidden = v !== "sch";
+  closePopups();
+  if (v === "map") {
+    [mapB, mapS].forEach(m => { if (!m) return; m.resize(); if (!mapsShown && !HASH_CAMERA) m.fitBounds(BOUNDS, { padding: 20, duration: 0 }); });
+    mapsShown = true;
+  } else if (!SV.fitted) schFit();
+  else schRedraw();
+  try { localStorage.setItem("axViewerView", v); } catch (e) { /* 저장 불가 환경은 무시 */ }
+  render();
+}
+document.querySelectorAll(".seg button").forEach(b => b.onclick = () => setView(b.dataset.view));
+addEventListener("resize", () => { if (VIEW === "sch") schFit(); });
+
 // ---------- 렌더 ----------
 function frame(side) {
-  const feats = []; let n = 0, sum = 0, bands = [0, 0, 0];
+  const feats = [], list = []; let n = 0, sum = 0, bands = [0, 0, 0];
   D.trains.forEach((tr, idx) => {
     if (!enabled.has(shortGrp(tr.grp))) return;
     const tm = side === "B" ? tr.b : (tr.s || tr.b);
     const s = state(tr, tm, t); if (!s) return;
     const b = band(s.delay, tr.thr); n++; sum += Math.max(0, s.delay); bands[b]++;
     feats.push({ type: "Feature", properties: { idx, brg: s.brg, band: b }, geometry: { type: "Point", coordinates: [s.lon, s.lat] } });
+    list.push({ idx, s, band: b });
   });
-  return { fc: { type: "FeatureCollection", features: feats }, n, sum, bands };
+  return { fc: { type: "FeatureCollection", features: feats }, list, n, sum, bands };
 }
 function render() {
   document.getElementById("clock").textContent = fmt(t);
   document.getElementById("slider").value = t;
   const fb = frame("B"), fs = HAS_S ? frame("S") : null;
-  if (mapB._ready) mapB.getSource("tr").setData(fb.fc);
-  if (mapS && mapS._ready) mapS.getSource("tr").setData(fs.fc);
+  if (VIEW === "map") {
+    if (mapB._ready) mapB.getSource("tr").setData(fb.fc);
+    if (mapS && mapS._ready) mapS.getSource("tr").setData(fs.fc);
+  } else {
+    schTrains(SCH_PANELS[0], fb.list);
+    if (fs) schTrains(SCH_PANELS[1], fs.list);
+  }
   const lab = f => `${f.n}편 운행 · 지연 합 ${f.sum.toFixed(0)}분 · 심각 ${f.bands[2]}`;
-  document.getElementById("labB").textContent = lab(fb);
-  if (fs) document.getElementById("labS").textContent = lab(fs);
+  document.getElementById("labB").textContent = document.getElementById("schLabB").textContent = lab(fb);
+  if (fs) document.getElementById("labS").textContent = document.getElementById("schLabS").textContent = lab(fs);
   const row = (name, b, s, better) => {
     const d = s == null ? null : s - b;
     const cls = d == null || Math.abs(d) < 1e-9 ? "" : ((d < 0) === better ? "good" : "bad");
@@ -348,8 +577,12 @@ function stationTable() {
 
 // ---------- 팝업 ----------
 function trainPopup(map, idx, ll) {
+  const h = trainHTML(idx); if (!h) return;
+  new maplibregl.Popup({ closeButton: true, maxWidth: "300px" }).setLngLat(ll).setHTML(h).addTo(map);
+}
+function trainHTML(idx) {
   const tr = D.trains[idx], sb = state(tr, tr.b, t), ss = tr.s ? state(tr, tr.s, t) : null;
-  const ref = sb || ss; if (!ref) return;
+  const ref = sb || ss; if (!ref) return null;
   const nx = ref.next, stn = i => ST[tr.st[i]].name;
   const where = ref.at != null ? `${stn(ref.at)} 정차·통과` : `${stn(ref.prev)} → ${stn(nx)}`;
   let h = `<div class="popt">${tr.no} · ${tr.sys}</div><div>${tr.grp} · ${tr.dir}</div><div>${where}</div>`;
@@ -358,15 +591,20 @@ function trainPopup(map, idx, ll) {
   h += `<tr><td>현재 지연</td><td></td><td>${sb ? sb.delay.toFixed(1) + "분" : "–"}</td>${HAS_S ? `<td>${ss ? ss.delay.toFixed(1) + "분" : "–"}</td>` : ""}</tr>`;
   const last = tr.b.length - 1;
   h += `<tr><td>최종 지연</td><td></td><td>${tr.b[last][2].toFixed(1)}분</td>${HAS_S ? `<td>${(tr.s || tr.b)[last][2].toFixed(1)}분</td>` : ""}</tr></table>`;
-  new maplibregl.Popup({ closeButton: true, maxWidth: "300px" }).setLngLat(ll).setHTML(h).addTo(map);
+  const sg = ref.si >= 0 && tr.seg[ref.si] >= 0 ? D.segments[tr.seg[ref.si]] : null;
+  if (sg && sg.track) h += `<div class="note" style="margin-top:4px">선로 ${sg.track} ${sg.dir} (${TRACK_NAME[sg.track] || ""})</div>`;
+  return h;
 }
 function heatPopup(map, k, ll) {
+  new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(ll).setHTML(heatHTML(k)).addTo(map);
+}
+function heatHTML(k) {
   const r = D.heat[k];
   let h = `<div class="popt">${r.a} – ${r.b}</div><div>통과 열차 ${r.n}편 (양방향)</div><table style="margin-top:6px">`;
   h += `<tr><td>Baseline 지연 합</td><td>${fmtN(r.base)}분</td></tr>`;
   if (HAS_S) h += `<tr><td>시나리오 지연 합</td><td>${fmtN(r.scen)}분</td></tr><tr><td>감소량</td><td class="${r.diff > 0 ? "good" : r.diff < 0 ? "bad" : ""}">${fmtN(r.diff)}분${r.pct != null ? ` (${r.pct}%)` : ""}</td></tr>`;
   h += `</table><div class="note" style="margin-top:4px">구간 끝 역 도착 지연(0 미만은 0)의 열차 합</div>`;
-  new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(ll).setHTML(h).addTo(map);
+  return h;
 }
 
 // ---------- 컨트롤 ----------
@@ -380,6 +618,7 @@ document.getElementById("heatToggle").onchange = e => {
   const v = e.target.checked ? "visible" : "none";
   [mapB, mapS].forEach(m => m && m._ready && m.setLayoutProperty("heat", "visibility", v));
   document.getElementById("heatLegend").hidden = !e.target.checked;
+  SCH_PANELS.forEach(P => P.gHeat.style.display = e.target.checked ? "" : "none");
 };
 if (!HAS_S) ["heatRightNote", "heatRightRamp", "heatRightL"].forEach(id => document.getElementById(id).hidden = true);
 document.addEventListener("keydown", e => {
@@ -401,8 +640,9 @@ function tick(now) {
 document.getElementById("subtitle").textContent = `${D.date} · ` + (HAS_S ? `Baseline vs ${D.scenario}` : "Baseline") +
   (D.scenario_desc ? ` — ${D.scenario_desc}` : "");
 if (HAS_S) document.getElementById("titleS").textContent = D.scenario;
-// URL 해시: #t=08:10&heat=1&play=1&speed=120&center=lon,lat&zoom=12
+// URL 해시: #view=sch|map&t=08:10&heat=1&play=1&speed=120&center=lon,lat&zoom=12
 const H = new URLSearchParams(location.hash.slice(1));
+const HASH_CAMERA = !!(H.get("center") || H.get("zoom"));
 if (H.get("t")) { const [hh, mm] = H.get("t").split(":").map(Number); t = Math.min(T1, Math.max(D.t_range[0], hh * 3600 + (mm || 0) * 60)); }
 if (H.get("speed")) speedSel.value = H.get("speed");
 if (H.get("center") || H.get("zoom")) {   // #center=126.93,37.52&zoom=12
@@ -411,9 +651,13 @@ if (H.get("center") || H.get("zoom")) {   // #center=126.93,37.52&zoom=12
 }
 if (H.get("heat") === "1") {
   const hb = document.getElementById("heatToggle"); hb.checked = true; document.getElementById("heatLegend").hidden = false;
+  SCH_PANELS.forEach(P => P.gHeat.style.display = "");
   [mapB, mapS].forEach(m => m && m.on("load", () => m.setLayoutProperty("heat", "visibility", "visible")));
 }
-kpiPanel(); stationTable(); render(); requestAnimationFrame(tick);
+if (HAS_S) document.getElementById("schTitleS").textContent = D.scenario;
+let startView = H.get("view");
+if (!startView) { try { startView = localStorage.getItem("axViewerView"); } catch (e) { startView = null; } }
+kpiPanel(); stationTable(); setView(startView === "map" ? "map" : "sch"); requestAnimationFrame(tick);
 if (H.get("play") === "1") setPlay(true);
 })();
 </script>

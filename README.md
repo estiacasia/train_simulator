@@ -59,10 +59,13 @@ uv run ax-data viewer --date 2026-12-01 --scenario example_recovery
 # → data/processed/viewer/20261201_example_recovery/index.html 을 브라우저로 열기
 ```
 
-- 왼쪽 Baseline, 오른쪽 시나리오 지도가 같은 시각·같은 화면으로 움직입니다 (05:00부터, 30~600배속).
+- 상단 토글로 **노선도 / 지도** 보기를 전환합니다 (마지막 선택 기억).
+  - 노선도: 지하철 노선도처럼 역을 등간격으로 펼치고, 같은 구간을 선로·방향별 평행선(GB1·GB2·GB3·GU·HSL·SHL)으로 나눠 그립니다. 위 Baseline, 아래 시나리오. 휠로 가로 확대, 드래그로 이동, 더블클릭으로 전체 보기.
+  - 지도: 왼쪽 Baseline, 오른쪽 시나리오 지도가 같은 화면으로 움직입니다.
+- 두 보기 모두 같은 시각으로 재생합니다 (05:00부터, 30~600배속).
 - 열차 화살표 = 진행 방향, 색 = 지연 단계 (정시 1분 미만 / 경미 / 심각 = 종별 정시 기준 이상).
 - "구간별 1일 지연 히트맵": 왼쪽은 Baseline 구간 지연 합, 오른쪽은 시나리오 감소량(파랑 감소·빨강 증가). 구간·열차를 누르면 상세.
-- URL 해시로 상태 지정: `index.html#t=08:10&heat=1&center=126.92,37.515&zoom=12.6&speed=120&play=1`
+- URL 해시로 상태 지정: `index.html#view=sch&t=08:10&heat=1&speed=120&play=1` (지도: `view=map&center=126.92,37.515&zoom=12.6`)
 - 배경지도(OpenFreeMap)와 MapLibre 라이브러리만 인터넷에서 받고, 데이터는 `viewer_data.js`에 들어 있습니다.
 
 ## 테스트

@@ -252,7 +252,49 @@ def build_segments(events: list[pd.DataFrame], graph: TrackGraph, st_coords: dic
 
 
 # ==============================================================================
-# 2. 구간별 지연 비교 (히트맵)
+# 2. 노선도(스키매틱) 배치
+# ==============================================================================
+# 지하철 노선도식 배치: x = 역 순번(본선 등간격), y = 행(0 = 본선, 양수 = 아래 지선).
+# 경의선(행신~신촌) → 서울 → 경부선(서울~천안) 을 한 줄, 서울(지하)·경부고속선(시흥연결선~광명~천안아산)은 아래 행.
+SCHEMATIC_GU = ["행신", "강매", "한국항공대", "수색", "디지털미디어시티", "가좌", "신촌"]
+SCHEMATIC_TRUNK = ["서울", "남영", "용산", "노량진", "대방", "신길", "영등포", "신도림", "구로", "가산디지털단지", "독산",
+                   "금천구청", "석수", "관악", "안양", "명학", "금정", "군포", "당정", "의왕", "성균관대", "화서", "수원",
+                   "세류", "병점", "세마", "오산대", "오산", "진위", "송탄", "서정리", "평택지제", "평택", "성환", "직산",
+                   "두정", "천안"]
+SCHEMATIC_BRANCH_Y = 1.15
+# 노선도에서 두 역을 바로 잇지 않고 경유점을 거쳐 그릴 구간 (분기점을 건너뛰는 구간)
+SCHEMATIC_VIA = {("금천구청", "광명"): ["시흥연결선(분기점)"]}
+
+
+def schematic_layout(stations: list[str], st_coords: dict) -> dict:
+    """역 → [x, y, 라벨위치(1=위, -1=아래)], 순번. 정의되지 않은 역은 서울기점 km로 본선 사이에 끼워 아래 행에 둔다."""
+    pos: dict[str, list] = {}
+    line = SCHEMATIC_GU + SCHEMATIC_TRUNK
+    for i, s in enumerate(line):
+        pos[s] = [float(i), 0.0, 1]
+    x = {s: v[0] for s, v in pos.items()}
+    x_gc = x["금천구청"]
+    pos["서울(지하)"] = [x["서울"] + 0.55, 0.62, -1]
+    pos["시흥연결선(분기점)"] = [x_gc + 0.7, SCHEMATIC_BRANCH_Y, -1]
+    pos["광명"] = [x_gc + 1.7, SCHEMATIC_BRANCH_Y, -1]
+    pos["천안아산"] = [x["천안"] - 0.6, SCHEMATIC_BRANCH_Y, -1]
+    known = [(st_coords[s]["km"], x[s]) for s in line if st_coords.get(s, {}).get("km") is not None]
+    known.sort()
+    for s in stations:
+        if s in pos:
+            continue
+        km = st_coords.get(s, {}).get("km")
+        xs = known[-1][1] + 1
+        if km is not None:
+            xs = next((xx for k, xx in known if k >= km), xs)
+        pos[s] = [xs - 0.5, 2.0, -1]
+        print(f"[노선도] 배치 미정의 역 '{s}' → 임시 위치", flush=True)
+    order = {s: i for i, s in enumerate(sorted(pos, key=lambda k: (pos[k][0], pos[k][1])))}
+    return {"st": {s: pos[s] for s in stations if s in pos}, "order": {s: order[s] for s in stations if s in pos}}
+
+
+# ==============================================================================
+# 3. 구간별 지연 비교 (히트맵)
 # ==============================================================================
 def segment_delay(ev: pd.DataFrame) -> pd.DataFrame:
     """역 간 구간(방향 무관 역 쌍)별 1일 지연 합: 구간 끝 역 도착 지연(분, 0 미만은 0)의 열차 합."""
@@ -282,7 +324,7 @@ def compare_segments(base: pd.DataFrame, scen: pd.DataFrame | None) -> pd.DataFr
 
 
 # ==============================================================================
-# 3. 뷰어 데이터
+# 4. 뷰어 데이터
 # ==============================================================================
 def load_sim(date: str, name: str) -> tuple[pd.DataFrame, dict, Path]:
     d = SIM_ROOT / f"{date.replace('-', '')}_{name}"
@@ -292,6 +334,14 @@ def load_sim(date: str, name: str) -> tuple[pd.DataFrame, dict, Path]:
     ev = pd.read_parquet(d / "train_events.parquet")
     k = json.loads((d / "kpi.json").read_text(encoding="utf-8")) if (d / "kpi.json").exists() else {}
     return ev, k, d
+
+
+def _seg_meta(key: str) -> dict:
+    """구간 키 '역A>역B|선로|방향' → {from, to, track, dir}."""
+    ft, track, direction = key.split("|")
+    a, b = ft.split(">")
+    via = SCHEMATIC_VIA.get((a, b)) or list(reversed(SCHEMATIC_VIA.get((b, a), [])))
+    return {"from": a, "to": b, "track": None if track == "-" else track, "dir": direction, "via": via}
 
 
 def _times(g: pd.DataFrame) -> list[list[float]]:
@@ -364,7 +414,8 @@ def build_data(date: str, scenario: str | None) -> tuple[dict, pd.DataFrame]:
         "t_range": [int(t_all.min()), int(t_all.max())],
         "stations": [{"name": s, "lon": st_coords[s]["lon"], "lat": st_coords[s]["lat"], "km": st_coords[s]["km"]}
                      if s in st_coords else {"name": s, "lon": None, "lat": None, "km": None} for s in stations],
-        "segments": [{"key": k, "coords": v["coords"], "method": v["method"]} for k, v in segs.items()],
+        "segments": [{"key": k, "coords": v["coords"], "method": v["method"], **_seg_meta(k)} for k, v in segs.items()],
+        "schematic": schematic_layout(stations, st_coords),
         "trains": trains,
         "kpi": {"baseline": kb.get("kpi", {}), "scenario": ks.get("kpi") if scen is not None else None},
         "heat": heat,

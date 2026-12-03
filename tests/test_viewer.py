@@ -70,3 +70,15 @@ def test_build_viewer_baseline():
     assert all(s["method"] != "직선" for s in data["segments"])
     tr = data["trains"][0]
     assert len(tr["st"]) == len(tr["b"]) == len(tr["plan"]) == len(tr["seg"]) + 1
+
+
+def test_schematic_layout_and_seg_meta():
+    st = ["행신", "서울", "남영", "금천구청", "시흥연결선(분기점)", "광명", "천안아산", "천안", "서울(지하)"]
+    lay = bv.schematic_layout(st, {})
+    assert set(lay["st"]) == set(st)
+    assert lay["st"]["행신"][0] < lay["st"]["서울"][0] < lay["st"]["천안"][0]          # 경의선 → 서울 → 경부선 한 줄
+    assert lay["st"]["광명"][1] > 0 and lay["st"]["천안"][1] == 0                         # 고속선은 아래 행
+    assert lay["order"]["서울(지하)"] < lay["order"]["남영"]
+    m = bv._seg_meta("광명>금천구청|SHL|상행")
+    assert m == {"from": "광명", "to": "금천구청", "track": "SHL", "dir": "상행", "via": ["시흥연결선(분기점)"]}
+    assert bv._seg_meta("서울>남영|-|하행")["track"] is None
