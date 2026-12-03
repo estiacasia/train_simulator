@@ -14,6 +14,8 @@
 ## 2. 개발 환경 및 실행 규칙
 - **OS / 런타임:** Windows 11, Python 3.12
 - **패키지 매니저:** `uv` (가상환경 `.venv` 사용, 모든 파이썬 실행은 `uv run python ...` 기준)
+- **실행 진입점:** `uv run ax-data <master|network|clean|validate|join|simulate|pipeline|collect>` (`src/ax_data/cli.py`, 각 명령은 `python -m ax_data.<모듈>`과 동일)
+- **테스트:** `uv run pytest` (`tests/`, data/processed 없으면 회귀 테스트 자동 건너뜀, `-m "not slow"`로 시뮬레이션 회귀 제외). 코드 수정 후 반드시 실행하고, 모델·가정 변경으로 Baseline KPI가 의도적으로 바뀌면 `tests/test_regression.py` 기준값을 함께 갱신할 것
 - **데이터베이스:** SQLite3 (WAL 모드)
 - **코드 작성 원칙:**
   - `src/ax_data/` 하위에 모듈화하여 작성하고, 탐색적 분석은 `notebooks/` 활용
@@ -76,6 +78,7 @@ ax-data/
 ├── src/
 │   └── ax_data/
 │       ├── __init__.py
+│       ├── cli.py                     # ax-data 명령행 진입점 (하위 명령 → 각 모듈)
 │       ├── collect_korail_gis.py      # 코레일 GIS + 서울 지하철 실시간 수집기 (OCI 서버 가동)
 │       ├── merge_master_schedule.py   # 정적 시간표 통합 → 마스터 스케줄 생성
 │       ├── service_calendar.py        # 운행요일·공휴일(holidays 패키지)·운행 이벤트 판정 (runs_on, is_holiday, event_label)
@@ -84,9 +87,11 @@ ax-data/
 │       ├── join_realtime_schedule.py  # 운행일별 조인 및 역별 지연량 산출
 │       ├── build_track_network.py     # OSM 기반 선로 네트워크 구축
 │       └── simulator.py               # SimPy DES 시뮬레이터 (Baseline·시나리오 비교)
+├── tests/                             # pytest: 운행요일·파서·자정 넘김·중련·라우팅·시나리오 단위 + Baseline KPI 회귀
+├── README.md
 ├── .env                               # SEOUL_SUBWAY_API_KEY (Git 추적 제외)
 ├── CLAUDE.md
-└── pyproject.toml                     # 의존성: pandas, pyarrow, openpyxl, osmium, simpy 등
+└── pyproject.toml                     # 의존성: pandas, pyarrow, openpyxl, osmium, simpy, holidays, requests 등 (dev: pytest)
 ```
 
 ### 3.1 주요 산출물 스키마
@@ -145,7 +150,8 @@ ax-data/
    - KPI: 최종 지연 합, 종별 정시율, 선로별 시격 여유도, 역×시간대 지연 증가, Baseline 비교
    - 2026-12-01 Baseline: 1,205편, 1호선 완행·경인급행 거의 완전 재현, 잔여 충돌은 공개 시간표의 도착·통과시각 부재가 주원인(§7.3)
 6. **데이터 파이프라인 보완:** 운행 준비중 브래킷(출발 추정 상한값 이벤트 240→67건), 운행 이벤트 달력 구조, 이상치 오매칭의심/대지연 분리, 공휴일 자동 판정, 수집기 API 호출 로그
-7. **문서·운영 정비:** 가정·한계 목록(`docs/ASSUMPTIONS_AND_LIMITATIONS.md`, R/S/D/T/V ID), 데이터 유실 복구(§7.5), `data/` 임시 Git 백업, `data/raw` 성격별 폴더 정리
+7. **엔지니어링 정비:** `ax-data` CLI, README, pytest 29개(단위 + Baseline KPI 회귀), 누락 의존성(`requests`) 보완
+8. **문서·운영 정비:** 가정·한계 목록(`docs/ASSUMPTIONS_AND_LIMITATIONS.md`, R/S/D/T/V ID), 데이터 유실 복구(§7.5), `data/` 임시 Git 백업, `data/raw` 성격별 폴더 정리
 
 ---
 
@@ -163,7 +169,7 @@ ax-data/
    - 정보공개청구로 정거장 배선약도·열차운전시행세칙 확보 시 승강장 배치·제한속도·시격 교체(V-01·V-04·T-05)
 5. **지도 기반 1일 비교 뷰어** (§6.1)
 6. **운영 자동화:** OCI `sqlite3.backup()` + `scp` + `PRAGMA integrity_check` + 테이블별 적재 건수·기간 점검 원클릭 스크립트, 서버 수집 DB의 `data/raw/realtime/` 이전(서비스 중지 후)
-7. **엔지니어링 정비:** `requests` 의존성 추가, `ax-data` 진입점(`ax_data:main`)·`README.md` 작성, `tests/`(runs_on·자정 넘김·중련 병합·Baseline KPI 회귀) 추가
+7. **엔지니어링 정비 — 완료(2026-12-03)**: `requests`·`holidays` 의존성, `ax-data` CLI(`ax_data.cli:main`), `README.md`, `tests/` 29개(pytest)
 8. **보안 정책 예외 처리 후:** `.gitignore`의 `data/` 제외 원복(현재 임시 백업 중, 공개 저장소)
 
 ### 6.1 지도 기반 시각화 및 1일 비교 뷰어 (시뮬레이터 UI)

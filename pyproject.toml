@@ -1,7 +1,7 @@
 [project]
 name = "ax-data"
 version = "0.1.0"
-description = "Add your description here"
+description = "수도권 철도 병목 구간 지연 분석 및 저감 What-If 시뮬레이터"
 readme = "README.md"
 authors = [
     { name = "estiacasia", email = "yungi422@naver.com" }
@@ -18,12 +18,25 @@ dependencies = [
     "plotly>=7.2.0",
     "polars>=2.2.0",
     "pyarrow>=26.0.1",
+    "requests>=2.34.2",
     "simpy>=4.1.2",
 ]
 
 [project.scripts]
-ax-data = "ax_data:main"
+ax-data = "ax_data.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "data: data/ 처리 산출물이 있어야 실행되는 테스트 (없으면 자동 건너뜀)",
+    "slow: 시뮬레이션 등 오래 걸리는 테스트 (제외: -m 'not slow')",
+]
