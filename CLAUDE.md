@@ -43,9 +43,10 @@ ax-data/
 │   │   │   ├── 경의중앙선평일_0901.xlsx / 경의중앙선휴일_0901.xlsx  # 동일 구조, 'ITX청춘' 시트 포함
 │   │   │   └── 한국철도공사_화물열차운행 시간표_20250414.csv   # 역별 행, '운행요일' 컬럼
 │   │   ├── realtime/                  # 실시간 수집
-│   │   │   ├── korail_gis_cloud.db    # [메인 분석용] OCI 서버 안전 백업 DB
-│   │   │   ├── korail_gis_realtime.db # 로컬 테스트용 DB (수집기 기본 적재 경로)
-│   │   │   └── collector.log
+│   │   │   ├── korail_gis_cloud.db    # [메인 분석용] OCI 서버 안전 백업 DB (ax-data backup으로 갱신, Git 제외)
+│   │   │   ├── korail_gis_cloud.prev.db # 직전 백업본 (교체 시 자동 보관, Git 제외)
+│   │   │   ├── korail_gis_realtime.db # 로컬 테스트용 DB (수집기 기본 적재 경로, Git 제외)
+│   │   │   └── collector.log          # (Git 제외)
 │   │   ├── osm/
 │   │   │   ├── south-korea-YYYYMMDD.osm.pbf (+ .md5)  # Geofabrik 대한민국 OSM 추출본 (선로 네트워크 원천, Git 제외)
 │   │   │   └── tiles/                 # (대안) Overpass 구역별 응답 캐시
@@ -129,7 +130,8 @@ ax-data/
 - **지하철 스냅샷 중복 제거 필수:** 서울시 API 특성상 동일 `(collected_kst, subway_nm, train_no)`에 서로 다른 `recptn_dt`가 2건씩 내려오는 경우가 존재함 → 분석·조인 전 `(collected_kst, subway_nm, train_no)` 기준 **최신 `recptn_dt` 1건만 유지**할 것.
 - **코레일 `delay` 결측 처리:** `delay IS NULL` 행의 대다수는 `now_stn = '운행 준비중'` 열차이므로 실운행 지연 분석 시 제외할 것. 정제본은 준비중 행을 `is_preparing`으로 보존해 시발역 출발 시각 브래킷에만 사용함(R-05).
 - **새벽 수집 공백:** 약 `02:40 ~ 04:45 KST` 구간은 전국 운행 열차가 0대여서 `INSERT`가 생략되는 정상 패턴임.
-- **DB 백업 규칙:** `uv run ax-data backup` 사용 (서버 `sqlite3.backup()` → `scp` → 로컬 무결성·행 수 검증 → 교체(이전본 `*.prev.db` 보관) → 적재 현황·수집 공백 리포트). `--check-only`(로컬 점검), `--dry-run`, `--print-migration`(서버 DB 경로 이전 절차). 서버 DB가 SQLite WAL 모드이므로 단순 `scp` 금지. 반드시 서버에서 Python `sqlite3.backup()`으로 `/tmp/korail_backup.db` 스냅샷을 생성한 뒤 로컬 `data/raw/realtime/korail_gis_cloud.db`로 복사할 것.
+- **DB 백업 규칙:** `uv run ax-data backup` 사용 (서버 `sqlite3.backup()` → `scp` → 로컬 무결성·행 수 검증 → 교체(이전본 `*.prev.db` 보관) → 적재 현황·수집 공백 리포트 `data/processed/ops/`). 정상 공백 허용창: 코레일 02:00~05:00, 지하철 07~23시 외 (그 밖의 10분 초과 공백만 경고). `--check-only`(로컬 점검), `--dry-run`, `--print-migration`(서버 DB 경로 이전 절차). 서버 DB가 SQLite WAL 모드이므로 단순 `scp` 금지. 반드시 서버에서 Python `sqlite3.backup()`으로 `/tmp/korail_backup.db` 스냅샷을 생성한 뒤 로컬 `data/raw/realtime/korail_gis_cloud.db`로 복사할 것.
+- **수집 DB Git 제외(2026-12-03):** `data/**/*.db`는 `.gitignore` 대상 (GitHub 용량 한도, 사내 데이터 정리 대상 아님). DB 유실 시 `ax-data backup`으로 서버에서 다시 받을 것. 예전에 push한 22MB 버전만 저장소 이력에 남아 있음.
 - **수집기 경로 전환(2026-12-03):** 수집기 기본 적재 경로가 `data/raw/realtime/`로 바뀜. 서버에 새 코드를 배포해도 새 경로에 DB가 없고 예전 위치(`data/raw/korail_gis_realtime.db`)에 있으면 예전 위치를 계속 사용함. 서버 파일을 옮기려면 `korail-collector.service`를 중지한 뒤 DB·`-wal`·`-shm`·로그를 함께 `data/raw/realtime/`로 이동하고 재시작할 것.
 
 ---
@@ -152,9 +154,9 @@ ax-data/
    - KPI: 최종 지연 합, 종별 정시율, 선로별 시격 여유도, 역×시간대 지연 증가, Baseline 비교
    - 2026-12-01 Baseline: 1,205편, 1호선 완행·경인급행 거의 완전 재현, 잔여 충돌은 공개 시간표의 도착·통과시각 부재가 주원인(§7.3)
 6. **데이터 파이프라인 보완:** 운행 준비중 브래킷(출발 추정 상한값 이벤트 240→67건), 운행 이벤트 달력 구조, 이상치 오매칭의심/대지연 분리, 공휴일 자동 판정, 수집기 API 호출 로그
-7. **운영 자동화:** `ax-data backup` 원클릭 백업·점검 (서버 스냅샷·검증·교체, 일자별 적재·수집 공백 리포트)
-8. **엔지니어링 정비:** `ax-data` CLI, README, pytest 29개(단위 + Baseline KPI 회귀), 누락 의존성(`requests`) 보완
-9. **문서·운영 정비:** 가정·한계 목록(`docs/ASSUMPTIONS_AND_LIMITATIONS.md`, R/S/D/T/V ID), 데이터 유실 복구(§7.5), `data/` 임시 Git 백업, `data/raw` 성격별 폴더 정리
+7. **운영 자동화:** `ax-data backup` 원클릭 백업·점검 (서버 스냅샷·검증·교체, 일자별 적재·수집 공백 리포트). 2026-12-03 실제 서버 백업 1회 성공 (58MB, 무결성 ok, 코레일 144,726행·지하철 95,248행, 12/2 스냅샷 653회·지하철 배치 956회)
+8. **엔지니어링 정비:** `ax-data` CLI, README, pytest 31개(단위 + Baseline KPI 회귀), 누락 의존성(`requests`) 보완
+9. **문서·운영 정비:** 가정·한계 목록(`docs/ASSUMPTIONS_AND_LIMITATIONS.md`, R/S/D/T/V ID), 데이터 유실 복구(§7.5), `data/` 임시 Git 백업(수집 DB는 제외), `data/raw` 성격별 폴더 정리
 
 ---
 
@@ -166,15 +168,16 @@ ax-data/
    - 실측 지연을 열차 진입 지연으로 넣어 실제 1일 재현, `min_headway_s`·`recovery`·`dispatch` 보정
    - 회복 운전 등 정책 시나리오는 같은 설정의 Baseline과 비교(T-22)
 3. **데이터 파이프라인 보완 — 완료(2026-12-03)**: 운행 준비중 브래킷(R-05), `calendar_events.toml`·`운행이벤트` 컬럼(R-09, 파업 기간은 미등록), 이상치 오매칭의심/대지연 분리(D-05), 공휴일 자동화(S-09), 수집기 `api_call_log`(R-11)
-   - **남은 일:** 수집기 변경분 OCI 서버 배포(서비스 재시작), 파업 기간 확정 시 `calendar_events.toml` 등록
+   - **남은 일:** 파업 기간 확정 시 `calendar_events.toml` 등록
+   - **보류:** 수집기 변경분 OCI 서버 배포 — 현재 수집 유지를 위해 배포하지 않음 (배포 전까지 `api_call_log` 미적재, 지하철 호출 수는 적재 배치 수로 대체)
 4. **시뮬레이터 정밀도 (1차 자료 필요 항목 포함)**
    - 구로 경인선 평면교차, 건넘선 그래프 경로·분기기 위치 반영(T-19)
    - 정보공개청구로 정거장 배선약도·열차운전시행세칙 확보 시 승강장 배치·제한속도·시격 교체(V-01·V-04·T-05)
 5. **지도 기반 1일 비교 뷰어** (§6.1)
-6. **운영 자동화 — 스크립트 완료(2026-12-03)**: `ax-data backup` (서버 스냅샷·전송·검증·교체·리포트, 로컬 점검·dry-run 검증)
-   - **남은 일:** `.env`에 `OCI_HOST`·`OCI_USER`·`OCI_SSH_KEY`·`OCI_PROJECT_DIR` 설정 후 실제 서버 백업 1회 실행 확인, 서버 수집 DB 경로 이전은 필요 시 `ax-data backup --print-migration` 절차로 수동 진행
-7. **엔지니어링 정비 — 완료(2026-12-03)**: `requests`·`holidays` 의존성, `ax-data` CLI(`ax_data.cli:main`), `README.md`, `tests/` 29개(pytest)
-8. **보안 정책 예외 처리 후:** `.gitignore`의 `data/` 제외 원복(현재 임시 백업 중, 공개 저장소)
+6. **운영 자동화 — 완료(2026-12-03)**: `ax-data backup` (서버 스냅샷·전송·검증·교체·리포트), `.env` OCI 접속 설정, 실제 서버 백업 1회 성공
+   - **필요 시:** 주기적으로 `uv run ax-data backup` 실행해 로컬 DB 갱신, 서버 수집 DB 경로 이전은 `ax-data backup --print-migration` 절차로 수동 진행
+7. **엔지니어링 정비 — 완료(2026-12-03)**: `requests`·`holidays` 의존성, `ax-data` CLI(`ax_data.cli:main`), `README.md`, `tests/` 31개(pytest)
+8. **보안 정책 예외 처리 후:** `.gitignore`의 `data/` 제외 원복(현재 임시 백업 중, 공개 저장소. 수집 DB `*.db`는 이미 제외)
 
 ### 6.1 지도 기반 시각화 및 1일 비교 뷰어 (시뮬레이터 UI)
 - **선로·역 공간 데이터:** 구축 완료 — `data/processed/track_network/railway_tracks.geojson`, `stations_coords.json`, `stations.csv`
