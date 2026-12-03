@@ -5,10 +5,10 @@
 
 프로젝트 폴더 구조 (pyproject.toml 기준 자동 탐색):
   - 스크립트 위치 : src/ax_data/merge_master_schedule.py
-  - 원본 입력 폴더 : data/raw/
+  - 원본 입력 폴더 : data/raw/timetable/
       * ktx시간표.xlsx (가로형: 좌·우 또는 상·하 배치된 하행/상행 블록 자동 분리)
       * 한국철도공사_화물열차운행 시간표_20250414.csv (세로형: 역별 상세 행)
-  - 중간 입력 파일 : data/processed/ 또는 data/raw/ 자동 탐색
+  - 중간 산출물   : data/processed/병목구간_통합시각표_광역및일반열차_병합본.csv (원본 직접 파싱 결과)
       * 병목구간_통합시각표_광역및일반열차_병합본.csv
   - 최종 출력 파일 : data/processed/병목구간_기준스케줄_마스터_완성본.csv
 """
@@ -50,6 +50,11 @@ def resolve_input_file(filename: str, search_dirs: list[Path]) -> Path:
 
 PROJECT_ROOT = find_project_root(Path(__file__).resolve())
 RAW_DATA_DIR = PROJECT_ROOT / "data" / "raw"
+# data/raw 하위 성격별 폴더 (2026-12-03 정리)
+TIMETABLE_DIR = RAW_DATA_DIR / "timetable"        # 정적 시간표 원본 (xlsx·csv)
+REALTIME_DATA_DIR = RAW_DATA_DIR / "realtime"     # 실시간 수집 DB·로그
+OSM_RAW_DIR = RAW_DATA_DIR / "osm"                # OpenStreetMap 추출본
+REFERENCE_DIR = RAW_DATA_DIR / "reference"        # 참고 자료 (외부 LLM 도식 등, 1차 자료 아님)
 PROCESSED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
 PROCESSED_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -783,7 +788,7 @@ def load_line1_extra_sheets(existing_sheets: set[str]) -> pd.DataFrame:
     """병합본에 없는 1호선 시트만 직접 파싱 (현재: 경인/경인급행, 토요일 파일 추가 시 전 시트)."""
     recs = []
     for day_type in LINE1_DAY_TYPES:
-        for path in sorted(RAW_DATA_DIR.glob(f"1호선{day_type}_*.xlsx")):
+        for path in sorted(TIMETABLE_DIR.glob(f"1호선{day_type}_*.xlsx")):
             xls = pd.ExcelFile(path)
             for sh in xls.sheet_names:
                 if day_type != "토요일" and sh in existing_sheets:  # 병합본에는 토요일 시트가 없음
@@ -882,18 +887,18 @@ def build_base_from_raw() -> pd.DataFrame:
     apply_osm_distances()
     recs = []
     for day_type in LINE1_DAY_TYPES:
-        for path in sorted(RAW_DATA_DIR.glob(f"1호선{day_type}_*.xlsx")):
+        for path in sorted(TIMETABLE_DIR.glob(f"1호선{day_type}_*.xlsx")):
             xls = pd.ExcelFile(path)
             for sh in xls.sheet_names:
                 recs.extend(_parse_line1_vertical_sheet(pd.read_excel(path, sheet_name=sh, header=None), day_type, sh))
-        for path in sorted(RAW_DATA_DIR.glob(f"경의중앙선{day_type}_*.xlsx")):
+        for path in sorted(TIMETABLE_DIR.glob(f"경의중앙선{day_type}_*.xlsx")):
             xls = pd.ExcelFile(path)
             for sh in xls.sheet_names:
                 if sh.startswith(("경의중앙선", "경의선", "ITX청춘")):
                     recs.extend(_parse_line1_vertical_sheet(pd.read_excel(path, sheet_name=sh, header=None), day_type, sh,
                                                             line_group="경의중앙선", abbr=GYEONGUI_ABBR))
     n_subway = len(recs)
-    gen_path = resolve_input_file(GENERAL_XLSX_NAME, [RAW_DATA_DIR])
+    gen_path = resolve_input_file(GENERAL_XLSX_NAME, [TIMETABLE_DIR, RAW_DATA_DIR])
     gx = pd.ExcelFile(gen_path)
     for sh in gx.sheet_names:
         if any(k in sh for k in ("보는방법", "안내", "목차")) or sh in GENERAL_EXCLUDE_SHEETS:
@@ -957,11 +962,11 @@ def reindex_train_sequences(df_all: pd.DataFrame) -> pd.DataFrame:
 
 def main():
     print(f"프로젝트 루트 : {PROJECT_ROOT}")
-    print(f"원본 폴더     : {RAW_DATA_DIR}")
+    print(f"원본 폴더     : {TIMETABLE_DIR}")
     print(f"출력 폴더     : {PROCESSED_DATA_DIR}\n")
 
-    ktx_xlsx_path = resolve_input_file(KTX_XLSX_NAME, [RAW_DATA_DIR, PROCESSED_DATA_DIR])
-    freight_csv_path = resolve_input_file(FREIGHT_CSV_NAME, [RAW_DATA_DIR, PROCESSED_DATA_DIR])
+    ktx_xlsx_path = resolve_input_file(KTX_XLSX_NAME, [TIMETABLE_DIR, RAW_DATA_DIR])
+    freight_csv_path = resolve_input_file(FREIGHT_CSV_NAME, [TIMETABLE_DIR, RAW_DATA_DIR])
 
     print("[1/4] 1호선·경의중앙선·일반열차 원본 엑셀 직접 파싱 중...")
     df_base = build_base_from_raw()

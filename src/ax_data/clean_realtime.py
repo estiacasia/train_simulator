@@ -26,11 +26,11 @@ import pandas as pd
 from ax_data.service_calendar import day_label, is_holiday, weekday_char
 from ax_data.merge_master_schedule import (
     PROCESSED_DATA_DIR,
-    RAW_DATA_DIR,
+    REALTIME_DATA_DIR,
     normalize_station_name,
 )
 
-DB_PATH = RAW_DATA_DIR / "korail_gis_cloud.db"
+DB_PATH = REALTIME_DATA_DIR / "korail_gis_cloud.db"
 OUT_KORAIL = PROCESSED_DATA_DIR / "realtime_korail_corridor_clean"
 OUT_SUBWAY = PROCESSED_DATA_DIR / "realtime_subway_corridor_clean"
 

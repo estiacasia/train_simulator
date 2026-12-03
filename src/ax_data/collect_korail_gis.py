@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 코레일 GIS(KTX·일반열차) + 서울 열린데이터광장(1호선·경의중앙선) 통합 실시간 수집 로거
-- 동일 SQLite DB(data/raw/korail_gis_realtime.db)에 두 테이블로 동기화 적재:
+- 동일 SQLite DB(data/raw/realtime/korail_gis_realtime.db)에 두 테이블로 동기화 적재:
     1) train_positions  : 코레일 GIS 전국 여객열차 (24시간 2분 주기)
     2) subway_positions : 1호선·경의중앙선 전동열차 (07:00~22:59 KST 2분 주기 동기화, 일 ~960회)
 - DB 기반 일일 호출 카운터(상한 980회) 내장: 스크립트를 재시작해도 일 1,000회 한도 초과 원천 방지
@@ -49,10 +49,18 @@ PROJECT_ROOT = find_project_root(Path(__file__).resolve())
 load_dotenv_simple(PROJECT_ROOT / ".env")
 
 RAW_DATA_DIR = PROJECT_ROOT / "data" / "raw"
-RAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
+REALTIME_DATA_DIR = RAW_DATA_DIR / "realtime"     # 2026-12-03 정리: 수집 DB·로그 전용 폴더
+REALTIME_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-DB_PATH = RAW_DATA_DIR / "korail_gis_realtime.db"
-LOG_PATH = RAW_DATA_DIR / "collector.log"
+
+def _with_legacy(name: str) -> Path:
+    """새 경로(data/raw/realtime/)를 쓰되, 새 경로에 파일이 없고 예전 위치(data/raw/)에 있으면 예전 위치를 계속 사용.
+    운영 서버에서 수집을 끊지 않고 코드만 갱신할 수 있게 하기 위함 — 서버 파일 이동은 서비스 중지 후 별도로 수행."""
+    new, old = REALTIME_DATA_DIR / name, RAW_DATA_DIR / name
+    return old if (old.exists() and not new.exists()) else new
+
+DB_PATH = _with_legacy("korail_gis_realtime.db")
+LOG_PATH = _with_legacy("collector.log")
 
 
 # ==============================================================================

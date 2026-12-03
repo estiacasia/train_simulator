@@ -17,7 +17,8 @@
 - **데이터베이스:** SQLite3 (WAL 모드)
 - **코드 작성 원칙:**
   - `src/ax_data/` 하위에 모듈화하여 작성하고, 탐색적 분석은 `notebooks/` 활용
-  - `data/raw/` 원본 파일 및 실시간 DB(`korail_gis_cloud.db`)는 절대 직접 수정(UPDATE/DELETE)하지 않고 읽기 전용으로 취급
+  - `data/raw/` 원본 파일 및 실시간 DB(`realtime/korail_gis_cloud.db`)는 절대 직접 수정(UPDATE/DELETE)하지 않고 읽기 전용으로 취급
+  - 원본 경로는 `merge_master_schedule.py`의 `TIMETABLE_DIR`·`REALTIME_DATA_DIR`·`OSM_RAW_DIR`·`REFERENCE_DIR` 상수를 사용할 것
   - 전처리 산출물 및 시뮬레이션 결과는 `data/processed/` 하위에 저장
 
 ---
@@ -31,19 +32,22 @@ ax-data/
 │   ├── sim_params.toml                # 시뮬레이터 파라미터 (블록·시격·역 용량·우선순위·회복운전·속도·분기점·KPI 정시 기준)
 │   └── scenarios/                     # What-If 시나리오 TOML (delays·schedule_shifts·overtakes·route_rules·params_override)
 ├── data/                              # (Git 추적 제외)
-│   ├── raw/                           # 원본 — 읽기 전용
-│   │   ├── ktx시간표.xlsx               # 가로형, 시트별 좌·우 하행/상행 블록, '비고'=운행요일
-│   │   ├── 일반열차시간표.xlsx           # 세로형 블록, '비 고' 행=운행요일 (빈칸=매일)
-│   │   ├── 1호선평일_0901.xlsx / 1호선휴일_0901.xlsx      # 역 행=도착, 다음 무라벨 행=출발 (휴일=토·일·공휴일)
-│   │   ├── 경의중앙선평일_0901.xlsx / 경의중앙선휴일_0901.xlsx  # 동일 구조, 'ITX청춘' 시트 포함
-│   │   ├── 한국철도공사_화물열차운행 시간표_20250414.csv   # 역별 행, '운행요일' 컬럼
-│   │   ├── korail_gis_cloud.db        # [메인 분석용] OCI 서버 안전 백업 DB
-│   │   ├── korail_gis_realtime.db     # 로컬 테스트용 DB
-│   │   ├── collector.log
-│   │   ├── png/                       # 참고 이미지 (외부 LLM 생성 배선 도식 — 1차 자료 아님)
-│   │   └── osm/
-│   │       ├── south-korea-YYYYMMDD.osm.pbf (+ .md5)  # Geofabrik 대한민국 OSM 추출본 (선로 네트워크 원천)
-│   │       └── tiles/                 # (대안) Overpass 구역별 응답 캐시
+│   ├── raw/                           # 원본 — 읽기 전용 (2026-12-03 성격별 폴더로 정리)
+│   │   ├── timetable/                 # 정적 시간표 원본
+│   │   │   ├── ktx시간표.xlsx           # 가로형, 시트별 좌·우 하행/상행 블록, '비고'=운행요일
+│   │   │   ├── 일반열차시간표.xlsx       # 세로형 블록, '비 고' 행=운행요일 (빈칸=매일)
+│   │   │   ├── 1호선평일_0901.xlsx / 1호선휴일_0901.xlsx      # 역 행=도착, 다음 무라벨 행=출발 (휴일=토·일·공휴일)
+│   │   │   ├── 경의중앙선평일_0901.xlsx / 경의중앙선휴일_0901.xlsx  # 동일 구조, 'ITX청춘' 시트 포함
+│   │   │   └── 한국철도공사_화물열차운행 시간표_20250414.csv   # 역별 행, '운행요일' 컬럼
+│   │   ├── realtime/                  # 실시간 수집
+│   │   │   ├── korail_gis_cloud.db    # [메인 분석용] OCI 서버 안전 백업 DB
+│   │   │   ├── korail_gis_realtime.db # 로컬 테스트용 DB (수집기 기본 적재 경로)
+│   │   │   └── collector.log
+│   │   ├── osm/
+│   │   │   ├── south-korea-YYYYMMDD.osm.pbf (+ .md5)  # Geofabrik 대한민국 OSM 추출본 (선로 네트워크 원천, Git 제외)
+│   │   │   └── tiles/                 # (대안) Overpass 구역별 응답 캐시
+│   │   └── reference/
+│   │       └── llm_track_diagrams/    # 외부 LLM 생성 배선 도식 스크린샷 (1차 자료 아님)
 │   └── processed/
 │       ├── 병목구간_통합시각표_광역및일반열차_병합본.csv  # 1호선·경의중앙선·일반열차 원본 직접 파싱 결과 (merge_master_schedule.build_base_from_raw)
 │       ├── 병목구간_기준스케줄_마스터_완성본.csv          # 기준 시간표 마스터 (merge_master_schedule.py)
@@ -104,7 +108,7 @@ ax-data/
 - **서비스 관리:** `systemd` (`korail-collector.service`)로 24/7 무인 자동 가동 및 재부팅 시 자동 복구
 - **수집 주기:** 120초(±10초 지터) 공통 사이클 타임스탬프(`collected_kst`)로 코레일·지하철 스냅샷 동기화
 
-### 4.2 SQLite 테이블 구조 (`data/raw/korail_gis_cloud.db`)
+### 4.2 SQLite 테이블 구조 (`data/raw/realtime/korail_gis_cloud.db`)
 1. **`train_positions` (코레일 GIS — KTX·일반열차, 24시간 수집)**
    - 주요 컬럼: `collected_kst`, `server_timestamp`, `trn_no`, `trn_main_cat`, `trn_clsf`, `trn_clsf_cd`, `trn_case`, `up_dn`, `dpt_stn_nm`, `dpt_pln_dttm`, `arv_stn_nm`, `arv_pln_dttm`, `now_stn`, `next_stn`, `delay`, `unif_delay`, `delay_source`, `lon`, `lat`, `bearing`, `trn_opr_cd`, `in_target_corridor`
    - `in_target_corridor = 1`: 위도 `36.75 ~ 37.65`, 경도 `126.75 ~ 127.25`
@@ -116,7 +120,8 @@ ax-data/
 - **지하철 스냅샷 중복 제거 필수:** 서울시 API 특성상 동일 `(collected_kst, subway_nm, train_no)`에 서로 다른 `recptn_dt`가 2건씩 내려오는 경우가 존재함 → 분석·조인 전 `(collected_kst, subway_nm, train_no)` 기준 **최신 `recptn_dt` 1건만 유지**할 것.
 - **코레일 `delay` 결측 처리:** `delay IS NULL` 행의 대다수는 `now_stn = '운행 준비중'` 열차이므로 실운행 지연 분석 시 제외할 것.
 - **새벽 수집 공백:** 약 `02:40 ~ 04:45 KST` 구간은 전국 운행 열차가 0대여서 `INSERT`가 생략되는 정상 패턴임.
-- **DB 백업 규칙:** 서버 DB가 SQLite WAL 모드이므로 단순 `scp` 금지. 반드시 서버에서 Python `sqlite3.backup()`으로 `/tmp/korail_backup.db` 스냅샷을 생성한 뒤 로컬 `data/raw/korail_gis_cloud.db`로 복사할 것.
+- **DB 백업 규칙:** 서버 DB가 SQLite WAL 모드이므로 단순 `scp` 금지. 반드시 서버에서 Python `sqlite3.backup()`으로 `/tmp/korail_backup.db` 스냅샷을 생성한 뒤 로컬 `data/raw/realtime/korail_gis_cloud.db`로 복사할 것.
+- **수집기 경로 전환(2026-12-03):** 수집기 기본 적재 경로가 `data/raw/realtime/`로 바뀜. 서버에 새 코드를 배포해도 새 경로에 DB가 없고 예전 위치(`data/raw/korail_gis_realtime.db`)에 있으면 예전 위치를 계속 사용함. 서버 파일을 옮기려면 `korail-collector.service`를 중지한 뒤 DB·`-wal`·`-shm`·로그를 함께 `data/raw/realtime/`로 이동하고 재시작할 것.
 
 ---
 

@@ -36,9 +36,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from ax_data.merge_master_schedule import PROCESSED_DATA_DIR, RAW_DATA_DIR, TARGET_STATIONS
+from ax_data.merge_master_schedule import OSM_RAW_DIR, PROCESSED_DATA_DIR, TARGET_STATIONS
 
-OSM_DIR = RAW_DATA_DIR / "osm"
+OSM_DIR = OSM_RAW_DIR
 OUT_DIR = PROCESSED_DATA_DIR / "track_network"
 
 # 행신 ~ 천안/천안아산 병목 축 전체 범위 (남, 서, 북, 동) — 수집은 TILES 단위
@@ -311,7 +311,7 @@ def pick_station_points(stations: list[dict], ways, code) -> dict[str, tuple[flo
         nm = nm[:-1] if nm.endswith("역") and len(nm) > 2 else nm
         cand[nm].append((s["lat"], s["lon"]))
     out = {}
-    for nm in (TARGET_STATIONS | {"광명", "천안아산"}) - {"시흥연결선(분기점)", "서울(지하)"}:
+    for nm in sorted((TARGET_STATIONS | {"광명", "천안아산"}) - {"시흥연결선(분기점)", "서울(지하)"}):
         cs = cand.get(nm)
         if not cs:
             continue
