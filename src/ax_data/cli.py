@@ -10,6 +10,7 @@ ax-data 명령행 진입점 (pyproject.toml [project.scripts] ax-data = "ax_data
   ax-data simulate --date YYYY-MM-DD [--scenario 파일]   DES 시뮬레이션 (simulator)
   ax-data pipeline [--date YYYY-MM-DD]    master → network → clean → validate → join (→ simulate baseline)
   ax-data collect                         실시간 수집기 실행 (OCI 서버용, 무한 루프)
+  ax-data backup [--check-only|--dry-run|--print-migration]   OCI 서버 DB 백업·점검 (ops_backup)
 
 하위 명령 뒤의 인자는 각 모듈의 `python -m ax_data.<모듈>` 인자로 그대로 전달된다.
 """
@@ -27,6 +28,7 @@ COMMANDS = {
     "join": "ax_data.join_realtime_schedule",
     "simulate": "ax_data.simulator",
     "collect": "ax_data.collect_korail_gis",
+    "backup": "ax_data.ops_backup",
 }
 PIPELINE = ["master", "network", "clean", "validate", "join"]
 

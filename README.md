@@ -29,6 +29,7 @@ uv run ax-data simulate --date 2026-12-01 --scenario config/scenarios/example_pe
 | `ax-data join` | 운행일별 조인, 역별 실측 지연량 산출 | `delay_events_*.*` |
 | `ax-data simulate --date D [--scenario F]` | DES 시뮬레이션, Baseline 대비 KPI 비교 | `simulation/<날짜>_<시나리오>/` |
 | `ax-data collect` | 코레일 GIS + 서울 지하철 실시간 수집기 (OCI 서버용) | `data/raw/realtime/korail_gis_realtime.db` |
+| `ax-data backup [--check-only\|--dry-run\|--print-migration]` | OCI 서버 DB 백업(sqlite3.backup→scp→검증→교체)·적재 현황 리포트. `.env`에 `OCI_HOST`·`OCI_USER`·`OCI_SSH_KEY`·`OCI_PROJECT_DIR` 필요 | `data/raw/realtime/korail_gis_cloud.db`, `ops/` |
 
 각 명령은 `python -m ax_data.<모듈>`과 같습니다.
 
