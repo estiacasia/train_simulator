@@ -45,7 +45,7 @@ ax-data/
 │   │       ├── south-korea-YYYYMMDD.osm.pbf (+ .md5)  # Geofabrik 대한민국 OSM 추출본 (선로 네트워크 원천)
 │   │       └── tiles/                 # (대안) Overpass 구역별 응답 캐시
 │   └── processed/
-│       ├── 병목구간_통합시각표_광역및일반열차_병합본.csv  # 1호선(일부)·경의중앙선·일반열차 병합본 (생성 스크립트 미보유, S-06)
+│       ├── 병목구간_통합시각표_광역및일반열차_병합본.csv  # 1호선·경의중앙선·일반열차 원본 직접 파싱 결과 (merge_master_schedule.build_base_from_raw)
 │       ├── 병목구간_기준스케줄_마스터_완성본.csv          # 기준 시간표 마스터 (merge_master_schedule.py)
 │       ├── realtime_korail_corridor_clean.{parquet,csv}  # 코레일 GIS 정제본 (clean_realtime.py)
 │       ├── realtime_subway_corridor_clean.{parquet,csv}  # 지하철 정제본
